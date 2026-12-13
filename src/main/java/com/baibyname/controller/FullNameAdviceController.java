@@ -1,5 +1,8 @@
 package com.baibyname.controller;
 
+import com.baibyname.domain.GivenName;
+import com.baibyname.domain.NameStat;
+import com.baibyname.repository.GivenNameRepository;
 import com.baibyname.service.FullNameAdviceService;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -7,6 +10,14 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Optional;
+
+/**
+ * A shortlist entry as shown on the advice page: the given name plus its
+ * eagerly loaded country stats. Exists because open-in-view is disabled and
+ * the template iterates {@code nameStats} after the persistence session closed.
+ */
+record AdviceEntry(Long givenNameId, String name, List<NameStat> countryStats) {
+}
 
 /**
  * Controller for the Full-Name Advice feature.
@@ -22,9 +33,12 @@ import java.util.Optional;
 public class FullNameAdviceController {
 
     private final FullNameAdviceService adviceService;
+    private final GivenNameRepository givenNameRepository;
 
-    public FullNameAdviceController(FullNameAdviceService adviceService) {
+    public FullNameAdviceController(FullNameAdviceService adviceService,
+                                    GivenNameRepository givenNameRepository) {
         this.adviceService = adviceService;
+        this.givenNameRepository = givenNameRepository;
     }
 
     /**
@@ -40,15 +54,31 @@ public class FullNameAdviceController {
         model.addAttribute("familyName", familyNameOpt.orElse(""));
         model.addAttribute("hasFamilyName", familyNameOpt.isPresent());
 
-        // Get the user's shortlist entries for given names
-        List<com.baibyname.domain.ShortlistEntry> entries = adviceService.getCurrentUserEntries();
+        // Get the user's shortlist entries for given names.
+        // Each name is re-fetched with its country stats eagerly loaded:
+        // open-in-view is disabled, so the lazily loaded nameStats the template
+        // iterates must be initialized before rendering, otherwise the page
+        // fails with LazyInitializationException (see #157).
+        List<AdviceEntry> entries = adviceService.getCurrentUserEntries().stream()
+                .map(entry -> entry.getGivenName().getId())
+                .distinct()
+                .map(this::toAdviceEntry)
+                .toList();
         model.addAttribute("entries", entries);
         model.addAttribute("givenNames", entries.stream()
-                .map(e -> e.getGivenName().getName())
+                .map(AdviceEntry::name)
                 .toList());
         model.addAttribute("hasEntries", !entries.isEmpty());
 
         return "advice";
+    }
+
+    private AdviceEntry toAdviceEntry(Long givenNameId) {
+        GivenName givenName = givenNameRepository.findWithStatsAndBearersById(givenNameId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Shortlist entry references missing given name " + givenNameId));
+        return new AdviceEntry(givenNameId, givenName.getName(),
+                List.copyOf(givenName.getNameStats()));
     }
 
     /**

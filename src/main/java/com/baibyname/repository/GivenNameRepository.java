@@ -405,6 +405,19 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
     List<NameStat> findNameStatsByGivenNameIds(@Param("givenNameIds") List<Long> givenNameIds);
 
     /**
+     * Find a given name with its country stats and famous bearers eagerly fetched,
+     * for rendering outside an open persistence session (open-in-view is disabled).
+     */
+    @Query("""
+        SELECT DISTINCT gn FROM GivenName gn
+        LEFT JOIN FETCH gn.nameStats ns
+        LEFT JOIN FETCH ns.country
+        LEFT JOIN FETCH gn.famousBearers
+        WHERE gn.id = :id
+        """)
+    Optional<GivenName> findWithStatsAndBearersById(@Param("id") Long id);
+
+    /**
      * Find names that start with the same first letter as the given name.
      */
     @Query("""

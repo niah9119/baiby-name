@@ -87,12 +87,14 @@
                                           th:text="${iterStat.count}">
                                         1
                                     </span>
-                                    <span class="font-medium text-gray-900" th:text="${entry.givenName.name}">
+                                    <a class="font-medium text-gray-900 hover:text-blue-600 hover:underline"
+                                       th:href="@{'/names/' + ${#uris.escapePathSegment(entry.name)}}"
+                                       th:text="${entry.name}">
                                         Name
-                                    </span>
+                                    </a>
                                 </div>
-                                <button th:data-given-name-id="${entry.givenName.id}"
-                                        th:hx-post="@{/shortlist/remove/{id}(id=${entry.givenName.id})}"
+                                <button th:data-given-name-id="${entry.givenNameId}"
+                                        th:hx-post="@{/shortlist/remove/{id}(id=${entry.givenNameId})}"
                                         class="text-red-500 hover:text-red-700 px-2 py-1"
                                         th:title="#{shortlist.remove}">
                                     <i class="fa-solid fa-xmark"></i>
@@ -122,9 +124,9 @@
                         <div id="selectedNames" class="flex flex-wrap gap-2 mb-3">
                             <th:block th:each="entry : ${entries}">
                                 <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
-                                    <span th:text="${entry.givenName.name}">Name</span>
+                                    <span th:text="${entry.name}">Name</span>
                                     <button type="button" class="ml-2 text-blue-600 hover:text-blue-800"
-                                            th:data-given-name="${entry.givenName.name}">
+                                            th:data-given-name="${entry.name}">
                                         <i class="fa-solid fa-xmark"></i>
                                     </button>
                                 </span>
@@ -150,7 +152,7 @@
                         </p>
                         <div class="flex flex-wrap gap-2">
                             <th:block th:each="entry : ${entries}">
-                                <th:block th:each="stat : ${entry.givenName.nameStats}">
+                                <th:block th:each="stat : ${entry.countryStats}">
                                     <button type="button" class="btn-secondary px-3 py-1 rounded-lg text-sm"
                                             th:text="${stat.country?.name}"
                                             th:data-country="${stat.country?.code}">
