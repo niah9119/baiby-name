@@ -430,8 +430,8 @@ public class GivenNameService {
      * The origin and meaning text to show for a name, with its source credit.
      *
      * @param text        the prose itself (data, rendered escaped, never as a message key)
-     * @param sourceUrl   where the text came from, may be null
-     * @param sourceLicence licence under which the text may be shown, may be null
+     * @param sourceUrl   where the text came from
+     * @param sourceLicence licence under which the text may be shown
      * @param language    the language of {@code text}
      * @param isFallback  true when shown because the visitor's language has no text
      */
@@ -441,7 +441,12 @@ public class GivenNameService {
             String sourceLicence,
             String language,
             boolean isFallback
-    ) {}
+    ) {
+        /** The site the text came from, e.g. "en.wiktionary.org", as readable link text. */
+        public String sourceSite() {
+            return sourceUrl.replaceFirst("^https?://(www\\.)?", "").replaceFirst("[/?#].*$", "");
+        }
+    }
 
     /**
      * Data transfer object for name landing page details.

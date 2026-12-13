@@ -8,9 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import jakarta.persistence.PersistenceException;
-import org.hibernate.exception.ConstraintViolationException;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -39,6 +37,9 @@ class NameDescriptionRepositoryTest {
 
     @Autowired
     private NameDescriptionRepository nameDescriptionRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     private GivenName testName;
 
@@ -75,28 +76,64 @@ class NameDescriptionRepositoryTest {
                 .containsExactlyInAnyOrder("en", "sv");
     }
 
-    @Test
-    void databaseRejectsSecondRowForSameNameAndLanguage() {
-        entityManager.persist(description("en", "First English text"));
-        entityManager.flush();
+    // The rejection tests insert with SQL, so it is the database that refuses and not the
+    // entity mapping: the import pipeline writes to this table without going through JPA.
+    // One rejected insert per test, because PostgreSQL fails every later statement too.
 
-        // A second English row for the same name must violate the unique constraint.
-        // Somewhere in the exception chain the database's constraint violation must surface.
-        assertThatThrownBy(() -> {
-            entityManager.persist(description("en", "Second English text"));
-            entityManager.flush();
-        }).satisfies(throwable -> assertThat(chainHasConstraintViolation(throwable)).isTrue());
+    private static final String URL = "https://example.org/elsa";
+    private static final String LICENCE = "CC BY-SA 4.0";
+
+    private void insert(String url, String licence, OffsetDateTime reviewedAt) {
+        jdbcTemplate.update("""
+                INSERT INTO name_description (given_name_id, language, text, source_url, source_licence, reviewed_at)
+                VALUES (?, 'en', 'English text', ?, ?, ?)
+                """, testName.getId(), url, licence, reviewedAt);
     }
 
-    private boolean chainHasConstraintViolation(Throwable throwable) {
-        for (Throwable t = throwable; t != null; t = t.getCause()) {
-            if (t instanceof ConstraintViolationException
-                    || t instanceof DataIntegrityViolationException
-                    || t instanceof PersistenceException) {
-                return true;
-            }
-        }
-        return false;
+    @Test
+    void databaseRejectsSecondRowForSameNameAndLanguage() {
+        insert(URL, LICENCE, OffsetDateTime.now());
+
+        assertThatThrownBy(() -> insert(URL, LICENCE, OffsetDateTime.now()))
+                .hasMessageContaining("uq_name_description_name_language");
+    }
+
+    @Test
+    void databaseRejectsTextWithoutASource() {
+        assertThatThrownBy(() -> insert(null, LICENCE, OffsetDateTime.now()))
+                .hasMessageContaining("null value in column \"source_url\"");
+    }
+
+    @Test
+    void databaseRejectsTextWithoutALicence() {
+        assertThatThrownBy(() -> insert(URL, null, OffsetDateTime.now()))
+                .hasMessageContaining("null value in column \"source_licence\"");
+    }
+
+    @Test
+    void databaseRejectsTextNobodyHasReviewed() {
+        assertThatThrownBy(() -> insert(URL, LICENCE, null))
+                .hasMessageContaining("null value in column \"reviewed_at\"");
+    }
+
+    @Test
+    void databaseRejectsASourceThatIsNotAWebAddress() {
+        assertThatThrownBy(() -> insert("javascript:alert(1)", LICENCE, OffsetDateTime.now()))
+                .hasMessageContaining("name_description_source_url_check");
+    }
+
+    @Test
+    void deletingANameDeletesItsDescriptions() {
+        entityManager.persist(description("en", "English text"));
+        entityManager.flush();
+
+        entityManager.getEntityManager()
+                .createNativeQuery("DELETE FROM given_name WHERE id = :id")
+                .setParameter("id", testName.getId())
+                .executeUpdate();
+        entityManager.clear();
+
+        assertThat(nameDescriptionRepository.findByGivenNameId(testName.getId())).isEmpty();
     }
 
     @Test

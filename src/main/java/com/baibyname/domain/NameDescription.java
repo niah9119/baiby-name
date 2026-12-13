@@ -39,15 +39,15 @@ public class NameDescription {
     private String text;
 
     /** Where the text came from. */
-    @Column(name = "source_url", length = 2048)
+    @Column(name = "source_url", nullable = false, length = 2048)
     private String sourceUrl;
 
     /** Licence under which the text may be shown. */
-    @Column(name = "source_licence")
+    @Column(name = "source_licence", nullable = false)
     private String sourceLicence;
 
-    /** When a human last reviewed the text; null while unreviewed. */
-    @Column(name = "reviewed_at")
+    /** When a human last reviewed the text. Only reviewed text is stored. */
+    @Column(name = "reviewed_at", nullable = false)
     private OffsetDateTime reviewedAt;
 
     public Long getId() {

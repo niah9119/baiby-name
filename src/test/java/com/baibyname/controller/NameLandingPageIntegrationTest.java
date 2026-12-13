@@ -32,6 +32,7 @@ import java.util.Set;
 
 import org.hamcrest.Matchers;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -131,6 +132,7 @@ class NameLandingPageIntegrationTest {
         description.setText(text);
         description.setSourceUrl("https://example.org/" + language);
         description.setSourceLicence("CC BY-SA 4.0");
+        description.setReviewedAt(java.time.OffsetDateTime.now());
         return nameDescriptionRepository.save(description);
     }
 
@@ -143,7 +145,8 @@ class NameLandingPageIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("noble")))
                 // Credit line with source link and licence
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("https://example.org/en")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("href=\"https://example.org/en\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(">example.org</a>")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("CC BY-SA 4.0")))
                 // Section heading from messages, in English by default
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Origin and meaning")))
@@ -184,9 +187,10 @@ class NameLandingPageIntegrationTest {
                 .andExpect(status().isOk())
                 // English text is shown...
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("English text marker.")))
-                // ...and marked with lang="en" plus a note that it is shown in English.
+                // ...in a paragraph marked lang="en" (the <html> tag has one too), plus a note that it is shown in English.
                 // The locale cookie makes the page Swedish, so the note is the Swedish message.
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("lang=\"en\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.matchesPattern(
+                        "(?s).*<p[^>]* lang=\"en\">English text marker\\.</p>.*")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Den här texten visas på engelska.")));
     }
 
@@ -200,28 +204,8 @@ class NameLandingPageIntegrationTest {
                 .andReturn();
         String html = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
 
-        // The text reaches the page (as data, inside the description paragraph)
-        int textStart = html.indexOf("bold-marker");
-        org.junit.jupiter.api.Assertions.assertTrue(
-                textStart >= 0,
-                "html length=" + html.length() + ", contains section=" + html.contains("Origin and Meaning")
-                        + ", contains name=" + html.contains(testName.getName()));
-        // The raw tags must never appear in the rendered page...
-        org.hamcrest.MatcherAssert.assertThat(
-                "Raw script tag must not be rendered",
-                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<script>alert")));
-        org.hamcrest.MatcherAssert.assertThat(
-                "Raw bold tag must not be rendered",
-                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<b>bold-marker")));
-        // ...only the HTML-escaped form. Thymeleaf's th:text escapes with the OWASP
-        // encoder, which uses numeric entities (e.g. &#39;) rather than &lt;.
-        String around = html.substring(Math.max(0, textStart - 40), textStart + 120);
-        org.junit.jupiter.api.Assertions.assertTrue(
-                around.contains("&#39;") || around.contains("&lt;") || around.contains("&#60;"),
-                "expected escaped angle brackets around the text, found: " + around);
-        org.junit.jupiter.api.Assertions.assertFalse(
-                around.contains("<b>bold-marker") || around.contains("<script>"),
-                "raw tag leaked into the page: " + around);
+        assertThat(html).contains("&lt;b&gt;bold-marker&lt;/b&gt;", "&lt;script&gt;alert(");
+        assertThat(html).doesNotContain("<b>bold-marker", "<script>alert(");
     }
 
     @Test

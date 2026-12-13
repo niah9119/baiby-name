@@ -418,6 +418,7 @@ class GivenNameServiceTest {
         description.setText("From Germanic roots.");
         description.setSourceUrl("https://example.org/elsa");
         description.setSourceLicence("CC BY-SA 4.0");
+        description.setReviewedAt(OffsetDateTime.now());
         nameDescriptionRepository.save(description);
 
         Optional<GivenNameService.NameDescriptionText> result =
@@ -442,6 +443,9 @@ class GivenNameServiceTest {
         description.setGivenName(name);
         description.setLanguage("sv");
         description.setText("Från tyska rötter.");
+        description.setSourceUrl("https://example.org/elsa");
+        description.setSourceLicence("CC BY-SA 4.0");
+        description.setReviewedAt(OffsetDateTime.now());
         nameDescriptionRepository.save(description);
 
         Optional<GivenNameService.NameDescriptionText> result =
@@ -464,6 +468,9 @@ class GivenNameServiceTest {
         description.setGivenName(name);
         description.setLanguage("en");
         description.setText("From Germanic roots.");
+        description.setSourceUrl("https://example.org/elsa");
+        description.setSourceLicence("CC BY-SA 4.0");
+        description.setReviewedAt(OffsetDateTime.now());
         nameDescriptionRepository.save(description);
 
         // Swedish visitor, but only an English row exists

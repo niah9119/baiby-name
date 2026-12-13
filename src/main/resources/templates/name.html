@@ -165,14 +165,12 @@
                 <p class="text-sm text-gray-500 mt-3" th:if="${description.isFallback}" th:text="#{name.originAndMeaning.fallback}">
                     This text is shown in English.
                 </p>
-                <p class="text-sm text-gray-500 mt-3" th:if="${description.sourceUrl != null}">
+                <p class="text-sm text-gray-500 mt-3">
                     <span th:text="#{name.originAndMeaning.source}">Source:</span>
                     <a th:href="${description.sourceUrl}" target="_blank" rel="noopener noreferrer"
-                       class="text-blue-600 hover:underline" th:text="${description.sourceUrl}">https://example.org</a>
-                    <span th:if="${description.sourceLicence != null}">
-                        · <span th:text="#{name.originAndMeaning.licence}">Licence:</span>
-                        <span th:text="${description.sourceLicence}">CC BY-SA 4.0</span>
-                    </span>
+                       class="text-blue-600 hover:underline" th:text="${description.sourceSite}">example.org</a>
+                    · <span th:text="#{name.originAndMeaning.licence}">Licence:</span>
+                    <span th:text="${description.sourceLicence}">CC BY-SA 4.0</span>
                 </p>
             </div>
 
