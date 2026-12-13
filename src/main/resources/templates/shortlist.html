@@ -72,7 +72,7 @@
                             <div class="flex items-start justify-between">
                                 <div>
                                     <h3 class="text-xl font-bold text-gray-900">
-                                        <a th:href="@{'/names/' + ${entry.givenName.name}(name=${entry.givenName.name})}"
+                                        <a th:href="@{'/names/' + ${#uris.escapePathSegment(entry.givenName.name)}}"
                                            th:text="${entry.givenName.name}"
                                            class="text-gray-900 hover:text-blue-600 hover:underline">
                                             Name

@@ -244,8 +244,9 @@
                             <!-- min-w-0 so this column shrinks and the heart button never wraps away -->
                             <div class="min-w-0">
                                 <h3 class="text-xl font-bold text-gray-900">
-                                    <a th:href="@{'/names/' + ${candidate.name}(name=${candidate.name})}"
+                                    <a th:href="@{'/names/' + ${#uris.escapePathSegment(candidate.name)}}"
                                        th:text="${candidate.name}"
+                                       th:data-orig="${candidate.name}"
                                        class="text-gray-900 hover:text-blue-600 hover:underline">Name</a>
                                 </h3>
                                 <div class="mt-2 flex flex-wrap gap-2">

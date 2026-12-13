@@ -251,7 +251,7 @@
                 </h2>
                 <div class="flex flex-wrap gap-2">
                     <a th:each="similar : ${similarNames}"
-                       th:href="@{'/names/' + ${similar.name}}"
+                       th:href="@{'/names/' + ${#uris.escapePathSegment(similar.name)}}"
                        class="badge badge-blue">
                         <span th:text="${similar.name}">Name</span>
                     </a>
