@@ -87,9 +87,11 @@
                                           th:text="${iterStat.count}">
                                         1
                                     </span>
-                                    <span class="font-medium text-gray-900" th:text="${entry.givenName.name}">
+                                    <a class="font-medium text-gray-900 hover:text-blue-600 hover:underline"
+                                       th:href="@{'/names/' + ${entry.givenName.name}(name=${entry.givenName.name})}"
+                                       th:text="${entry.givenName.name}">
                                         Name
-                                    </span>
+                                    </a>
                                 </div>
                                 <button th:data-given-name-id="${entry.givenName.id}"
                                         th:hx-post="@{/shortlist/remove/{id}(id=${entry.givenName.id})}"

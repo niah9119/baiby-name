@@ -71,8 +71,12 @@
                         <div th:each="entry : ${entries}" class="bg-gray-50 rounded-lg p-4 border border-gray-200">
                             <div class="flex items-start justify-between">
                                 <div>
-                                    <h3 class="text-xl font-bold text-gray-900" th:text="${entry.givenName.name}">
-                                        Name
+                                    <h3 class="text-xl font-bold text-gray-900">
+                                        <a th:href="@{'/names/' + ${entry.givenName.name}(name=${entry.givenName.name})}"
+                                           th:text="${entry.givenName.name}"
+                                           class="text-gray-900 hover:text-blue-600 hover:underline">
+                                            Name
+                                        </a>
                                     </h3>
                                     <div class="mt-2 text-sm text-gray-600">
                                         <span th:text="#{shortlist.added}">Added</span>
