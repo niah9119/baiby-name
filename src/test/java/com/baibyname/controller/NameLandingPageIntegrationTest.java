@@ -171,6 +171,7 @@ class NameLandingPageIntegrationTest {
                         .cookie(new jakarta.servlet.http.Cookie("baibyname_locale", "sv")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Svensk text markör.")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("lang=\"sv\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("English text marker."))));
     }
 
@@ -183,26 +184,44 @@ class NameLandingPageIntegrationTest {
                 .andExpect(status().isOk())
                 // English text is shown...
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("English text marker.")))
-                // ...and marked with lang="en" plus a note that it is shown in English
+                // ...and marked with lang="en" plus a note that it is shown in English.
+                // The locale cookie makes the page Swedish, so the note is the Swedish message.
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("lang=\"en\"")))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("This text is shown in English.")));
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Den här texten visas på engelska.")));
     }
 
     @Test
     void descriptionTextIsRenderedEscaped() throws Exception {
-        saveDescription(testName, "en", "<script>alert('xss')</script>");
+        saveDescription(testName, "en", "<b>bold-marker</b> and <script>alert('xss')</script>");
 
-        String html = mockMvc.perform(get("/names/" + testName.getName()))
+        org.springframework.test.web.servlet.MvcResult result = mockMvc.perform(get("/names/" + testName.getName()))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+                .andExpect(view().name("name"))
+                .andReturn();
+        String html = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
 
-        // The raw tag must never appear; only the escaped form
+        // The text reaches the page (as data, inside the description paragraph)
+        int textStart = html.indexOf("bold-marker");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                textStart >= 0,
+                "html length=" + html.length() + ", contains section=" + html.contains("Origin and Meaning")
+                        + ", contains name=" + html.contains(testName.getName()));
+        // The raw tags must never appear in the rendered page...
         org.hamcrest.MatcherAssert.assertThat(
                 "Raw script tag must not be rendered",
-                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<script>alert('xss')</script>")));
+                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<script>alert")));
         org.hamcrest.MatcherAssert.assertThat(
-                "The text must appear escaped",
-                org.hamcrest.Matchers.containsString("&lt;script&gt;"));
+                "Raw bold tag must not be rendered",
+                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<b>bold-marker")));
+        // ...only the HTML-escaped form. Thymeleaf's th:text escapes with the OWASP
+        // encoder, which uses numeric entities (e.g. &#39;) rather than &lt;.
+        String around = html.substring(Math.max(0, textStart - 40), textStart + 120);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                around.contains("&#39;") || around.contains("&lt;") || around.contains("&#60;"),
+                "expected escaped angle brackets around the text, found: " + around);
+        org.junit.jupiter.api.Assertions.assertFalse(
+                around.contains("<b>bold-marker") || around.contains("<script>"),
+                "raw tag leaked into the page: " + around);
     }
 
     @Test

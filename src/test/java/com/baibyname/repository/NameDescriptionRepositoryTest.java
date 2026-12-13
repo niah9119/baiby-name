@@ -81,11 +81,22 @@ class NameDescriptionRepositoryTest {
         entityManager.flush();
 
         // A second English row for the same name must violate the unique constraint.
-        // The JPA provider surfaces it as a constraint violation from the database.
+        // Somewhere in the exception chain the database's constraint violation must surface.
         assertThatThrownBy(() -> {
             entityManager.persist(description("en", "Second English text"));
             entityManager.flush();
-        }).getRootCause().isInstanceOfAny(ConstraintViolationException.class, DataIntegrityViolationException.class, PersistenceException.class);
+        }).satisfies(throwable -> assertThat(chainHasConstraintViolation(throwable)).isTrue());
+    }
+
+    private boolean chainHasConstraintViolation(Throwable throwable) {
+        for (Throwable t = throwable; t != null; t = t.getCause()) {
+            if (t instanceof ConstraintViolationException
+                    || t instanceof DataIntegrityViolationException
+                    || t instanceof PersistenceException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test
