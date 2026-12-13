@@ -32,6 +32,7 @@ import java.util.Set;
 
 import org.hamcrest.Matchers;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -68,6 +69,9 @@ class NameLandingPageIntegrationTest {
 
     @Autowired
     private NameFamousBearerRepository nameBearerRepository;
+
+    @Autowired
+    private com.baibyname.repository.NameDescriptionRepository nameDescriptionRepository;
 
     private Country sweden;
     private GivenName testName;
@@ -116,6 +120,92 @@ class NameLandingPageIntegrationTest {
         // Act & Assert
         mockMvc.perform(get("/names/NonExistentName" + System.nanoTime()))
                 .andExpect(status().isNotFound());
+    }
+
+    // --- Origin and meaning description tests ---
+
+    private com.baibyname.domain.NameDescription saveDescription(
+            com.baibyname.domain.GivenName givenName, String language, String text) {
+        com.baibyname.domain.NameDescription description = new com.baibyname.domain.NameDescription();
+        description.setGivenName(givenName);
+        description.setLanguage(language);
+        description.setText(text);
+        description.setSourceUrl("https://example.org/" + language);
+        description.setSourceLicence("CC BY-SA 4.0");
+        description.setReviewedAt(java.time.OffsetDateTime.now());
+        return nameDescriptionRepository.save(description);
+    }
+
+    @Test
+    void landingPageShowsDescriptionTextAndCreditLine() throws Exception {
+        saveDescription(testName, "en",
+                "Elsa comes from Germanic roots meaning noble.");
+
+        mockMvc.perform(get("/names/" + testName.getName()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("noble")))
+                // Credit line with source link and licence
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("href=\"https://example.org/en\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(">example.org</a>")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("CC BY-SA 4.0")))
+                // Section heading from messages, in English by default
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Origin and meaning")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Source:")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Licence:")))
+                // Not a fallback
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("This text is shown in English."))));
+    }
+
+    @Test
+    void landingPageWithoutDescriptionRendersWithoutEmptySection() throws Exception {
+        // testName has no description row
+        mockMvc.perform(get("/names/" + testName.getName()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Origin and meaning"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("example.org/en"))));
+    }
+
+    @Test
+    void swedishVisitorSeesSwedishTextWhenSwedishRowExists() throws Exception {
+        saveDescription(testName, "en", "English text marker.");
+        saveDescription(testName, "sv", "Svensk text markör.");
+
+        mockMvc.perform(get("/names/" + testName.getName())
+                        .cookie(new jakarta.servlet.http.Cookie("baibyname_locale", "sv")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Svensk text markör.")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("lang=\"sv\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("English text marker."))));
+    }
+
+    @Test
+    void swedishVisitorFallsBackToEnglishMarkedAsEnglish() throws Exception {
+        saveDescription(testName, "en", "English text marker.");
+
+        mockMvc.perform(get("/names/" + testName.getName())
+                        .cookie(new jakarta.servlet.http.Cookie("baibyname_locale", "sv")))
+                .andExpect(status().isOk())
+                // English text is shown...
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("English text marker.")))
+                // ...in a paragraph marked lang="en" (the <html> tag has one too), plus a note that it is shown in English.
+                // The locale cookie makes the page Swedish, so the note is the Swedish message.
+                .andExpect(content().string(org.hamcrest.Matchers.matchesPattern(
+                        "(?s).*<p[^>]* lang=\"en\">English text marker\\.</p>.*")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Den här texten visas på engelska.")));
+    }
+
+    @Test
+    void descriptionTextIsRenderedEscaped() throws Exception {
+        saveDescription(testName, "en", "<b>bold-marker</b> and <script>alert('xss')</script>");
+
+        org.springframework.test.web.servlet.MvcResult result = mockMvc.perform(get("/names/" + testName.getName()))
+                .andExpect(status().isOk())
+                .andExpect(view().name("name"))
+                .andReturn();
+        String html = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        assertThat(html).contains("&lt;b&gt;bold-marker&lt;/b&gt;", "&lt;script&gt;alert(");
+        assertThat(html).doesNotContain("<b>bold-marker", "<script>alert(");
     }
 
     @Test

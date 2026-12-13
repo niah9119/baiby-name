@@ -5,9 +5,11 @@ import com.baibyname.domain.FamousBearer;
 import com.baibyname.domain.GivenName;
 import com.baibyname.domain.NameFamousBearer;
 import com.baibyname.domain.NameStyle;
+import com.baibyname.domain.NameDescription;
 import com.baibyname.domain.NameStat;
 import com.baibyname.dto.CountryStat;
 import com.baibyname.repository.GivenNameRepository;
+import com.baibyname.repository.NameDescriptionRepository;
 import com.baibyname.repository.NameStatRepository;
 import com.baibyname.repository.NameStyleRepository;
 import org.springframework.data.domain.Page;
@@ -34,12 +36,15 @@ public class GivenNameService {
     private final GivenNameRepository givenNameRepository;
     private final NameStatRepository nameStatRepository;
     private final NameStyleRepository nameStyleRepository;
+    private final NameDescriptionRepository nameDescriptionRepository;
 
     public GivenNameService(GivenNameRepository givenNameRepository, NameStatRepository nameStatRepository,
-                            NameStyleRepository nameStyleRepository) {
+                            NameStyleRepository nameStyleRepository,
+                            NameDescriptionRepository nameDescriptionRepository) {
         this.givenNameRepository = givenNameRepository;
         this.nameStatRepository = nameStatRepository;
         this.nameStyleRepository = nameStyleRepository;
+        this.nameDescriptionRepository = nameDescriptionRepository;
     }
 
     /**
@@ -320,6 +325,38 @@ public class GivenNameService {
     }
 
     /**
+     * Find the origin and meaning text to show for a name in the visitor's language.
+     * <p>
+     * English only to start: when the requested language has no row but English does,
+     * the English text is returned and marked with {@code isFallback} so the page can
+     * say the text is shown in English. Most names have no row at all.
+     *
+     * @param name             the name to look up
+     * @param language         the visitor's language code, e.g. "sv" or "en"
+     * @return Optional containing the text if any row exists for the name
+     */
+    public Optional<NameDescriptionText> findDescription(String name, String language) {
+        return givenNameRepository.findByName(name)
+                .flatMap(gn -> {
+                    List<NameDescription> descriptions = nameDescriptionRepository.findByGivenNameId(gn.getId());
+                    Optional<NameDescription> exact = descriptions.stream()
+                            .filter(d -> language.equalsIgnoreCase(d.getLanguage()))
+                            .findFirst();
+                    if (exact.isPresent()) {
+                        NameDescription d = exact.get();
+                        return Optional.of(new NameDescriptionText(d.getText(), d.getSourceUrl(),
+                                d.getSourceLicence(), d.getLanguage(), false));
+                    }
+                    // Visitor's language has no text: fall back to English and say so
+                    return descriptions.stream()
+                            .filter(d -> FALLBACK_LANGUAGE.equalsIgnoreCase(d.getLanguage()))
+                            .findFirst()
+                            .map(d -> new NameDescriptionText(d.getText(), d.getSourceUrl(),
+                                    d.getSourceLicence(), d.getLanguage(), true));
+                });
+    }
+
+    /**
      * Find similar names (same first letter or shared countries).
      *
      * @param nameDetails the name details to find similar ones for
@@ -382,6 +419,33 @@ public class GivenNameService {
                         .collect(Collectors.toSet()),
                 countryStats
         );
+    }
+
+    /**
+     * The language shown when the visitor's own language has no text.
+     */
+    public static final String FALLBACK_LANGUAGE = "en";
+
+    /**
+     * The origin and meaning text to show for a name, with its source credit.
+     *
+     * @param text        the prose itself (data, rendered escaped, never as a message key)
+     * @param sourceUrl   where the text came from
+     * @param sourceLicence licence under which the text may be shown
+     * @param language    the language of {@code text}
+     * @param isFallback  true when shown because the visitor's language has no text
+     */
+    public record NameDescriptionText(
+            String text,
+            String sourceUrl,
+            String sourceLicence,
+            String language,
+            boolean isFallback
+    ) {
+        /** The site the text came from, e.g. "en.wiktionary.org", as readable link text. */
+        public String sourceSite() {
+            return sourceUrl.replaceFirst("^https?://(www\\.)?", "").replaceFirst("[/?#].*$", "");
+        }
     }
 
     /**

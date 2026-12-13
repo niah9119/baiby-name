@@ -154,6 +154,26 @@
                 </p>
             </div>
 
+            <!-- Origin and Meaning (shown only when a description row exists for this name) -->
+            <div class="card mb-6" th:if="${description != null}">
+                <h2 class="text-lg font-semibold text-gray-900 mb-4">
+                    <i class="fa-solid fa-book-open mr-2"></i><span th:text="#{name.originAndMeaning.heading}">Origin and meaning</span>
+                </h2>
+                <p class="text-gray-700 leading-relaxed" th:attr="lang=${description.language}" th:text="${description.text}">
+                    Origin and meaning text.
+                </p>
+                <p class="text-sm text-gray-500 mt-3" th:if="${description.isFallback}" th:text="#{name.originAndMeaning.fallback}">
+                    This text is shown in English.
+                </p>
+                <p class="text-sm text-gray-500 mt-3">
+                    <span th:text="#{name.originAndMeaning.source}">Source:</span>
+                    <a th:href="${description.sourceUrl}" target="_blank" rel="noopener noreferrer"
+                       class="text-blue-600 hover:underline" th:text="${description.sourceSite}">example.org</a>
+                    · <span th:text="#{name.originAndMeaning.licence}">Licence:</span>
+                    <span th:text="${description.sourceLicence}">CC BY-SA 4.0</span>
+                </p>
+            </div>
+
             <!-- Style Attributes -->
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
                 <div class="card" th:if="${nameDetails.style != null}">

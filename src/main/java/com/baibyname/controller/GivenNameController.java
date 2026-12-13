@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.View;
 
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -36,7 +37,8 @@ public class GivenNameController {
     @GetMapping("/{name}")
     public String getByName(
             @PathVariable("name") String name,
-            Model model) {
+            Model model,
+            Locale locale) {
 
         Optional<GivenNameService.NameDetails> details = givenNameService.getByName(name);
 
@@ -47,6 +49,11 @@ public class GivenNameController {
         model.addAttribute("nameDetails", details.get());
         model.addAttribute("similarNames", givenNameService.findSimilarNames(details.get()));
         model.addAttribute("famousBearers", details.get().famousBearers());
+
+        // Origin and meaning text in the visitor's language, falling back to English.
+        // Read from the database only; never generated during render (ADR 0001, ADR 0002).
+        givenNameService.findDescription(name, locale.getLanguage())
+                .ifPresent(description -> model.addAttribute("description", description));
 
         return "name";
     }
