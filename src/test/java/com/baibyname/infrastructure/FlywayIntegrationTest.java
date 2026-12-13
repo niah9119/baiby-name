@@ -51,6 +51,7 @@ class FlywayIntegrationTest {
         assertThat(tableExists("shortlist")).isTrue();
         assertThat(tableExists("shortlist_member")).isTrue();
         assertThat(tableExists("shortlist_entry")).isTrue();
+        assertThat(tableExists("name_description")).isTrue();
     }
 
     @Test

@@ -58,6 +58,9 @@ class GivenNameServiceTest {
     @Autowired
     private com.baibyname.repository.NameStyleRepository nameStyleRepository;
 
+    @Autowired
+    private com.baibyname.repository.NameDescriptionRepository nameDescriptionRepository;
+
     private Country country1;
     private Country country2;
 
@@ -398,6 +401,95 @@ class GivenNameServiceTest {
         // Assert
         assertThat(details).isNotNull();
         assertThat(details.name()).isEqualTo(name.getName());
+    }
+
+    // --- Tests for findDescription ---
+
+    @Test
+    void findDescriptionReturnsEnglishTextWithoutFallback() {
+        GivenName name = new GivenName();
+        name.setName("DescEn" + System.nanoTime());
+        name.setCreatedAt(OffsetDateTime.now());
+        givenNameRepository.save(name);
+
+        com.baibyname.domain.NameDescription description = new com.baibyname.domain.NameDescription();
+        description.setGivenName(name);
+        description.setLanguage("en");
+        description.setText("From Germanic roots.");
+        description.setSourceUrl("https://example.org/elsa");
+        description.setSourceLicence("CC BY-SA 4.0");
+        nameDescriptionRepository.save(description);
+
+        Optional<GivenNameService.NameDescriptionText> result =
+                givenNameService.findDescription(name.getName(), "en");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().text()).isEqualTo("From Germanic roots.");
+        assertThat(result.get().language()).isEqualTo("en");
+        assertThat(result.get().isFallback()).isFalse();
+        assertThat(result.get().sourceUrl()).isEqualTo("https://example.org/elsa");
+        assertThat(result.get().sourceLicence()).isEqualTo("CC BY-SA 4.0");
+    }
+
+    @Test
+    void findDescriptionReturnsSwedishTextForSwedishVisitor() {
+        GivenName name = new GivenName();
+        name.setName("DescSv" + System.nanoTime());
+        name.setCreatedAt(OffsetDateTime.now());
+        givenNameRepository.save(name);
+
+        com.baibyname.domain.NameDescription description = new com.baibyname.domain.NameDescription();
+        description.setGivenName(name);
+        description.setLanguage("sv");
+        description.setText("Från tyska rötter.");
+        nameDescriptionRepository.save(description);
+
+        Optional<GivenNameService.NameDescriptionText> result =
+                givenNameService.findDescription(name.getName(), "sv");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().text()).isEqualTo("Från tyska rötter.");
+        assertThat(result.get().language()).isEqualTo("sv");
+        assertThat(result.get().isFallback()).isFalse();
+    }
+
+    @Test
+    void findDescriptionFallsBackToEnglishAndMarksIt() {
+        GivenName name = new GivenName();
+        name.setName("DescFallback" + System.nanoTime());
+        name.setCreatedAt(OffsetDateTime.now());
+        givenNameRepository.save(name);
+
+        com.baibyname.domain.NameDescription description = new com.baibyname.domain.NameDescription();
+        description.setGivenName(name);
+        description.setLanguage("en");
+        description.setText("From Germanic roots.");
+        nameDescriptionRepository.save(description);
+
+        // Swedish visitor, but only an English row exists
+        Optional<GivenNameService.NameDescriptionText> result =
+                givenNameService.findDescription(name.getName(), "sv");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().text()).isEqualTo("From Germanic roots.");
+        assertThat(result.get().language()).isEqualTo("en");
+        assertThat(result.get().isFallback()).isTrue();
+    }
+
+    @Test
+    void findDescriptionReturnsEmptyWhenNameHasNoDescription() {
+        GivenName name = new GivenName();
+        name.setName("DescNone" + System.nanoTime());
+        name.setCreatedAt(OffsetDateTime.now());
+        givenNameRepository.save(name);
+
+        assertThat(givenNameService.findDescription(name.getName(), "en")).isEmpty();
+        assertThat(givenNameService.findDescription(name.getName(), "sv")).isEmpty();
+    }
+
+    @Test
+    void findDescriptionReturnsEmptyForUnknownName() {
+        assertThat(givenNameService.findDescription("NonExistent" + System.nanoTime(), "en")).isEmpty();
     }
 
     @Test
