@@ -20,6 +20,9 @@ pipeline/
 │   ├── normalize_scb.py    # SCB xlsx        -> canonical CSV
 │   ├── normalize_ssb.py    # SSB json-stat2  -> canonical CSV
 │   ├── normalize_dst.py    # DST HTML        -> canonical CSV
+│   ├── select_names.py     # Choose the most common names for descriptions
+│   ├── fetch_wiktionary.py # Origin facts for a name, from Wiktionary
+│   ├── draft_descriptions.py # Draft origin and meaning texts for review
 │   ├── load.py             # Load into PostgreSQL (idempotent)
 │   └── config.py           # Configuration
 └── tests/                  # Tests
@@ -265,6 +268,42 @@ The famous bearers loader:
 - **Fails with exit code 1** if any names in the CSV cannot be resolved to the `given_name` table
 
 This ensures data integrity: a bearer can only be linked to names that exist in your name universe.
+
+### Drafting Origin and Meaning Texts
+
+Writes short texts about where names come from to `data/descriptions/drafts.jsonl`, for a
+human to review. It never touches the database: ADR 0001 requires a reviewed import.
+
+```bash
+# A few names, to check the output
+python -m pipeline.draft_descriptions Niclas Emma "D'Angelo"
+
+# The 2,000 most common names
+python -m pipeline.draft_descriptions
+```
+
+It needs an OpenAI-compatible LLM server, set with `LLM_ENDPOINT` (default
+`http://localhost:8000/v1/chat/completions`) and `LLM_MODEL` (default `qwen4-35b-a3b`).
+
+- **Names** come from the `*_canonical.csv` files (`--stats-dir`, default `data/output`),
+  counting years from 1980. They are ranked within each country and sex, never by raw count,
+  so the USA does not crowd out Denmark.
+- **Facts** come only from entries English Wiktionary labels as given names, in the languages
+  of the five countries. "Variant of Niklas" is followed to Niklas. Wikidata is not used: its
+  given-name items hold links between names but no etymology.
+- **Drafts** are rejected if they contain a name, number or quoted meaning that is not in the
+  facts. That does not catch a false sentence made of true words, so review is still needed.
+- **Names without a stated origin are skipped** with a reason, and the LLM is not called.
+- **Time:** Wiktionary allows 15-20 requests a minute, so the step sends one every 4 seconds
+  and the full run takes several hours. Pages are cached in `data/wiktionary/raw`. A network
+  or LLM failure stops the run; start it again and it continues where it stopped.
+  `--redo` replaces existing records.
+- **Identification:** Wikimedia asks clients to identify themselves. Set
+  `WIKIMEDIA_USER_AGENT` to add contact details; do not commit them.
+
+Wiktionary text is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), so the
+texts are too: credit the source and share them under the same licence. Every record keeps
+the permanent link and licence (`source_url`, `source_licence`) for the page to show.
 
 ## Real Download Row Counts
 

@@ -1,0 +1,116 @@
+"""Drafting, with recorded sources and a stubbed model."""
+
+import json
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from pipeline.draft_descriptions import DraftFile, LlmError, ask_llm, draft_all, unsupported
+from pipeline.fetch_wiktionary import WiktionaryClient
+
+FIXTURES = Path(__file__).parent / "fixtures" / "wiktionary"
+GOOD = 'Björn is a Swedish name from Old Norse, meaning "bear".'
+
+
+@pytest.fixture
+def client():
+    session = mock.Mock()
+    session.get.side_effect = AssertionError("test tried to use the network")
+    return WiktionaryClient(cache_dir=FIXTURES, session=session)
+
+
+def run(tmp_path, client, names, llm, **kwargs):
+    path = tmp_path / "drafts.jsonl"
+    draft_all(names, DraftFile(path), client, llm, model="stub", **kwargs)
+    return {r["name"]: r for r in map(json.loads, path.read_text("utf-8").splitlines())}
+
+
+def test_a_draft_records_its_text_facts_source_licence_and_model(tmp_path, client):
+    record = run(tmp_path, client, ["Björn"], lambda _: GOOD)["Björn"]
+
+    assert (record["status"], record["text"], record["language"]) == ("draft", GOOD, "en")
+    assert record["model"] == "stub"
+    assert "oldid=" in record["source_url"] and record["source_licence"] == "CC BY-SA 4.0"
+    assert any("bear" in fact for fact in record["sources"][0]["facts"])
+
+
+def test_the_model_is_given_the_facts(tmp_path, client):
+    llm = mock.Mock(return_value=GOOD)
+
+    run(tmp_path, client, ["Björn"], llm)
+
+    assert "From Old Norse Bjǫrn" in llm.call_args.args[0][1]["content"]
+
+
+@pytest.mark.parametrize("name", ["Andersson", "Kaia"])
+def test_without_usable_facts_the_name_is_skipped_and_the_model_not_called(tmp_path, client, name):
+    llm = mock.Mock()
+
+    record = run(tmp_path, client, [name], llm)[name]
+
+    assert record["status"] == "skipped" and record["text"] is None and record["reason"]
+    llm.assert_not_called()
+
+
+def test_an_invented_fact_is_sent_back_once_and_the_correction_kept(tmp_path, client):
+    llm = mock.Mock(side_effect=["Björn was the name of a king of Finland in 1250.", GOOD])
+
+    record = run(tmp_path, client, ["Björn"], llm)["Björn"]
+
+    assert record["text"] == GOOD
+    assert "Finland, 1250" in llm.call_args.args[0][-1]["content"]
+
+
+def test_a_draft_that_keeps_inventing_is_skipped(tmp_path, client):
+    llm = mock.Mock(return_value='Björn means "brave wolf".')
+
+    record = run(tmp_path, client, ["Björn"], llm)["Björn"]
+
+    assert record["status"] == "skipped" and "brave wolf" in record["reason"]
+    assert llm.call_count == 2
+
+
+def test_the_model_may_decline(tmp_path, client):
+    record = run(tmp_path, client, ["Björn"], lambda _: "SKIP")["Björn"]
+
+    assert record["status"] == "skipped" and record["text"] is None
+
+
+def test_a_rerun_after_an_interruption_keeps_finished_drafts(tmp_path, client):
+    with pytest.raises(LlmError):
+        run(tmp_path, client, ["Björn", "Niclas"], mock.Mock(side_effect=[GOOD, LlmError("down")]))
+    with open(tmp_path / "drafts.jsonl", "a", encoding="utf-8") as f:
+        f.write('{"name": "Nicl')  # killed mid-write
+
+    llm = mock.Mock(return_value="Niclas is a variant of Niklas.")
+    records = run(tmp_path, client, ["Björn", "Niclas"], llm)
+
+    llm.assert_called_once()
+    assert records["Björn"]["text"] == GOOD
+    assert records["Niclas"]["text"] == "Niclas is a variant of Niklas."
+
+
+def test_existing_records_are_replaced_only_on_request(tmp_path, client):
+    run(tmp_path, client, ["Björn"], lambda _: GOOD)
+    newer = 'Björn means "bear".'
+
+    assert run(tmp_path, client, ["Björn"], lambda _: newer)["Björn"]["text"] == GOOD
+    assert run(tmp_path, client, ["Björn"], lambda _: newer, redo=True)["Björn"]["text"] == newer
+
+
+def test_supported_text_passes_the_check():
+    facts = ["[Swedish] Etymology: From Old Norse Bjǫrn (“bear”). Revived since 1816."]
+
+    assert unsupported('Björn comes from Old Norse "bear". In Sweden since 1816.', "Björn", facts) == []
+    assert unsupported("Revived in Iceland since 1916.", "Björn", facts) == ["Iceland", "1916"]
+
+
+def test_a_reply_cut_off_by_the_token_limit_is_an_error_not_a_draft():
+    response = mock.Mock()
+    response.json.return_value = {
+        "choices": [{"finish_reason": "length", "message": {"content": "Björn is"}}]
+    }
+    with mock.patch("pipeline.draft_descriptions.requests.post", return_value=response):
+        with pytest.raises(LlmError):
+            ask_llm([])
