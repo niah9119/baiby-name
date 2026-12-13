@@ -9,18 +9,21 @@ exactly ONE GitHub issue, then stop.
 
 Issue number: #{{ISSUE}}
 
-Read it now — `--comments` matters, review feedback arrives as comments:
+Read it now. Run BOTH commands: the first prints the issue, the second prints only its
+comments, which is where review feedback arrives. No output from the second means there are
+no comments, not that it failed.
 
 ```
+gh issue view {{ISSUE}}
 gh issue view {{ISSUE}} --comments
 ```
 
 If the issue carries review feedback from an earlier attempt, **that feedback IS your
-task**. Read every comment on both the issue and the pull request:
+task**. Read every comment on the pull request too:
 
 ```
-gh issue view {{ISSUE}} --comments
 gh pr list --head issue-{{ISSUE}} --state open        # then, if one exists:
+gh pr view <number>
 gh pr view <number> --comments
 ```
 
