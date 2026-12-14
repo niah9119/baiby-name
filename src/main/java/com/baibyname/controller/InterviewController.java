@@ -5,7 +5,6 @@ import com.baibyname.llm.*;
 import com.baibyname.service.BrowseService;
 import com.baibyname.service.FilterState;
 import com.baibyname.service.FilterStateService;
-import com.baibyname.service.RankedCandidatesService;
 import com.baibyname.service.ShortlistService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -46,16 +45,13 @@ public class InterviewController {
     private final FilterStateService filterStateService;
     private final BrowseService browseService;
     private final ShortlistService shortlistService;
-    private final RankedCandidatesService rankedCandidatesService;
 
     public InterviewController(LlmGateway llmGateway, FilterStateService filterStateService,
-                               BrowseService browseService, ShortlistService shortlistService,
-                               RankedCandidatesService rankedCandidatesService) {
+                               BrowseService browseService, ShortlistService shortlistService) {
         this.llmGateway = llmGateway;
         this.filterStateService = filterStateService;
         this.browseService = browseService;
         this.shortlistService = shortlistService;
-        this.rankedCandidatesService = rankedCandidatesService;
     }
 
     /**
@@ -172,6 +168,7 @@ public class InterviewController {
                         var toolCalls = delta.getToolCalls();
 
                         if (toolCalls != null && !toolCalls.isEmpty()) {
+
                             for (var toolCall : toolCalls) {
                                 if (toolCall.getFunction() == null
                                         || toolCall.getFunction().getName() == null) {
@@ -197,6 +194,7 @@ public class InterviewController {
                                     "result", result)));
                             }
                         } else if (delta.getContent() != null) {
+
                             out.add(toJson(Map.of(
                                 "type", "message",
                                 "content", delta.getContent())));
@@ -308,14 +306,12 @@ public class InterviewController {
                 return "Unknown tool: " + toolName + " (invalid sex: " + sex + ")";
             }
             case "set_countries": {
-                // Clear the country filters and add every supported country the
-                // tool listed, so the state reflects exactly what the LLM chose.
+                // Replace the country filters with exactly what the tool listed,
+                // so the state reflects the LLM's choice.
                 List<String> countries = extractArrayArgument(arguments, "countries");
                 filterStateService.getState().getCountries().clear();
+                filterStateService.getState().getCountries().addAll(countries);
                 filterStateService.updateState(filterStateService.getState());
-                for (String country : countries) {
-                    filterStateService.addCountry(country);
-                }
                 return "Countries filter set to: " + countries;
             }
             case "set_popularity": {

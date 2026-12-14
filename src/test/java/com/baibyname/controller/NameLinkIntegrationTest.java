@@ -88,6 +88,7 @@ class NameLinkIntegrationTest {
     @Autowired
     private FilterStateService filterStateService;
 
+
     private Country sweden;
     private MockHttpSession interviewSession;
 
@@ -441,6 +442,35 @@ class NameLinkIntegrationTest {
         }
         extractNameLinkHref(interviewAll, name.getName());
         extractNameLinkHref(browseAll, name.getName());
+    }
+
+    @Test
+    void interviewPageRendersNamesWhenLlmUnavailable() throws Exception {
+        // ADR 0002: with the LLM down, the interview page must still load and
+        // list names for the current filters - only the conversation degrades.
+        GivenName name = createNameWithSex("IntejLlm" + System.nanoTime(), "Girl");
+
+        // The context starts with no LLM reachable (nothing listens on the
+        // configured endpoint), so DefaultLlmGateway.isAvailable() is false -
+        // exactly the ADR 0002 scenario. Filter to the name's own sex and
+        // country through the shared filter state, as the interview
+        // conversation would, so the narrowed list is deterministic.
+        MockHttpSession session = new MockHttpSession();
+        mockMvc.perform(get("/browse").session(session)).andExpect(status().isOk());
+        mockMvc.perform(post("/browse/filter/sex/Girl")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .session(session))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/browse/filter/country/SE")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .session(session))
+                .andExpect(status().isOk());
+
+        String html = mockMvc.perform(get("/interview").session(session))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        extractNameLinkHref(html, name.getName());
     }
 
     @Test

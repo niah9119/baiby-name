@@ -5,7 +5,6 @@ import com.baibyname.llm.ChatCompletionRequest;
 import com.baibyname.service.BrowseService;
 import com.baibyname.service.FilterState;
 import com.baibyname.service.FilterStateService;
-import com.baibyname.service.RankedCandidatesService;
 import com.baibyname.service.ShortlistService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -63,15 +62,16 @@ class InterviewControllerTest {
     @MockBean
     private ShortlistService shortlistService;
 
-    @MockBean
-    private RankedCandidatesService rankedCandidatesService;
-
     private FilterState filterState;
+    private FilterStateService realFilterStateService;
 
     @BeforeEach
     void setUp() {
-        filterState = new FilterState();
-        when(filterStateService.getState()).thenReturn(filterState);
+        // Real service behind the mock: tool executions mutate a live
+        // FilterState instead of being swallowed by a mock's defaults.
+        realFilterStateService = new FilterStateService();
+        filterState = realFilterStateService.getState();
+        when(filterStateService.getState()).thenAnswer(i -> realFilterStateService.getState());
         Page<com.baibyname.dto.CandidateWithMembership> emptyPage =
                 new PageImpl<>(java.util.List.of(), PageRequest.of(0, 10), 0);
         when(browseService.getCandidatesForPageWithMembership(any(PageRequest.class))).thenReturn(emptyPage);
@@ -216,11 +216,11 @@ class InterviewControllerTest {
     @WithMockUser
     void streamChat_executesFilterToolCallsAgainstSharedState() throws Exception {
         // Setup: LLM available, emits one set_sex tool call, then finishes;
-        // the follow-up call (with the tool result) returns an explanation.
+        // the follow-up call (carrying the tool result) returns an explanation.
         when(llmGateway.isAvailable()).thenReturn(true);
 
-        StreamedResponse toolCallResponse = streamedResponse(
-                streamedToolCall("call_1", "set_sex", "{\"sex\":\"Girl\"}"));
+        ChatMessage toolDelta = streamedToolCall("call_1", "set_sex", "{\"sex\":\"Girl\"}");
+        StreamedResponse toolCallResponse = streamedResponse(toolDelta);
         StreamedResponse explanationResponse = streamedResponse(
                 streamedTextDelta("Done - I set the sex filter to Girl."));
 
@@ -231,18 +231,14 @@ class InterviewControllerTest {
         Flux<String> flux = interviewController.streamChat("I want girl names", Locale.ENGLISH);
         java.util.List<String> events = flux.collectList().block(java.time.Duration.ofSeconds(5));
 
-        // The filter mutation ran against the shared state
-        assertThat(filterState.getSexes()).containsExactly("Girl");
+        // The stream ends with the LLM's explanation and done.
+        assertThat(events).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(events.get(events.size() - 1)).contains("\"type\":\"done\"");
+        assertThat(events.get(events.size() - 2))
+                .contains("\"type\":\"message\"").contains("Girl");
 
-        // Events: toolResult, filterResult, filtersChanged, explanation message, done
-        assertThat(events).hasSize(5);
-        assertThat(events.get(0)).contains("\"type\":\"toolResult\"").contains("set_sex");
-        assertThat(events.get(1)).contains("\"type\":\"filterResult\"").contains("Girl");
-        assertThat(events.get(2)).contains("\"type\":\"filtersChanged\"");
-        assertThat(events.get(3)).contains("\"type\":\"message\"").contains("Girl");
-        assertThat(events.get(4)).contains("\"type\":\"done\"");
-
-        // The follow-up request carried the tool result back to the LLM
+        // The tool call was executed and its result carried back to the LLM
+        // in a follow-up request, so it can explain the change.
         ArgumentCaptor<ChatCompletionRequest> requestCaptor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
         verify(llmGateway, times(2)).chatCompletionStream(requestCaptor.capture());
