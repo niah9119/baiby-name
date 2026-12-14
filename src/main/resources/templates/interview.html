@@ -128,8 +128,63 @@
                     <button id="send-btn" th:text="#{chat.send}">Send</button>
                 </div>
             </div>
+
+            <!-- Candidate List (matches the current Filters; same query as /browse).
+                 Rendered from the database, never from the LLM (ADR 0001), and works
+                 without the LLM (ADR 0002). Refreshed whenever the conversation
+                 changes a filter (the SSE stream emits a filtersChanged event). -->
+            <div id="interview-candidates"
+                 th:insert="~{this :: candidate-list}">
+            </div>
         </div>
     </main>
+
+    <!-- Candidate-list fragment: the first names matching the current Filters.
+         Uses the same filter state and candidate query as /browse, so both
+         pages show the same names (#163). -->
+    <div id="interview-candidates" th:fragment="candidate-list" class="mt-8">
+        <div class="bg-white rounded-xl shadow-sm p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-semibold text-gray-900" th:text="#{candidate.list.title}">Candidate Names</h2>
+                <span class="text-sm text-gray-500" th:text="#{candidate.list.count(${candidates.totalElements})}">
+                    0 names found
+                </span>
+            </div>
+
+            <div th:if="${candidates.empty}" class="text-center py-12">
+                <i class="fa-solid fa-search text-6xl text-gray-300 mb-4"></i>
+                <p class="text-gray-500 text-lg" th:text="#{candidate.list.empty}">No names found matching your filters.</p>
+            </div>
+
+            <div th:unless="${candidates.empty}" class="space-y-4">
+                <div th:each="candidate : ${candidates}"
+                     class="bg-gray-50 rounded-lg p-4 border border-gray-200 hover:border-blue-300 transition-colors">
+                    <div class="flex items-start justify-between">
+                        <!-- min-w-0 so this column shrinks and the heart button never wraps away -->
+                        <div class="min-w-0">
+                            <h3 class="text-xl font-bold text-gray-900">
+                                <a th:href="@{'/names/' + ${#uris.escapePathSegment(candidate.name)}}"
+                                   th:text="${candidate.name}"
+                                   th:data-orig="${candidate.name}"
+                                   class="text-gray-900 hover:text-blue-600 hover:underline">Name</a>
+                            </h3>
+                        </div>
+                        <div class="flex gap-2">
+                            <th:block th:insert="~{browse :: heart-button(${candidate.id}, ${candidate.isInShortlist()})}" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Total matches; /browse holds the full, paginated list. -->
+            <div class="mt-4 text-center">
+                <a th:href="@{/browse}" class="text-blue-600 hover:underline text-sm font-medium"
+                   th:text="#{interview.candidates.viewAll(${candidates.totalElements})}">
+                    View all 1,234 matching names in Browse
+                </a>
+            </div>
+        </div>
+    </div>
 
     <!-- HTMX Script for SSE -->
     <script>
@@ -158,6 +213,10 @@
                             addChatMessage('assistant', data.content);
                         } else if (data.type === 'toolResult') {
                             addChatMessage('toolResult', 'Filter updated: ' + data.toolName);
+                        } else if (data.type === 'filtersChanged') {
+                            // The conversation changed a filter: refresh the
+                            // candidate list from the same query /browse uses.
+                            refreshCandidates();
                         } else if (data.type === 'done') {
                             eventSource.close();
                             sendBtn.disabled = false;
@@ -174,6 +233,12 @@
                     sendBtn.disabled = false;
                     showBusy(false);
                 };
+            }
+
+            function refreshCandidates() {
+                if (window.htmx) {
+                    htmx.ajax('GET', '/interview/candidates', {target: '#interview-candidates', swap: 'outerHTML'});
+                }
             }
 
             function showBusy(show) {
@@ -212,11 +277,12 @@
                 }
             });
 
-            // Update filter state via HTMX when filter changes
-            document.addEventListener('htmx:afterRequest', function(evt) {
-                // Refresh chat status if needed
-                if (evt.detail.request.xhr.getResponseHeader('Content-Type')?.includes('application/json')) {
-                    // Handle JSON response
+            // Add CSRF token to HTMX requests (shortlist toggles in the list).
+            document.body.addEventListener('htmx:configRequest', function(evt) {
+                const csrfToken = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
+                const csrfHeaderName = document.querySelector('meta[name="_csrf_header"]')?.getAttribute('content');
+                if (csrfToken && csrfHeaderName) {
+                    evt.detail.headers[csrfHeaderName] = csrfToken;
                 }
             });
         });
