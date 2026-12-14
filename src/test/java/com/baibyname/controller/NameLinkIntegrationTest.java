@@ -89,6 +89,7 @@ class NameLinkIntegrationTest {
     private FilterStateService filterStateService;
 
     private Country sweden;
+    private MockHttpSession interviewSession;
 
     @DynamicPropertySource
     static void configureTestContainers(DynamicPropertyRegistry registry) {
@@ -122,6 +123,51 @@ class NameLinkIntegrationTest {
         nameStatRepository.save(stat);
 
         return givenName;
+    }
+
+    /** A name with a NameStat of the given sex in Sweden (2023). */
+    private GivenName createNameWithSex(String name, String sex) {
+        GivenName givenName = new GivenName();
+        givenName.setName(name);
+        givenName.setCreatedAt(OffsetDateTime.now());
+        givenName = givenNameRepository.save(givenName);
+        NameStat stat = new NameStat();
+        stat.setGivenName(givenName);
+        stat.setCountry(sweden);
+        stat.setSex(sex);
+        stat.setYear(2023);
+        stat.setCount(100);
+        stat.setRank(50);
+        stat.setCreatedAt(OffsetDateTime.now());
+        nameStatRepository.save(stat);
+        return givenName;
+    }
+
+    /**
+     * Render the interview page in a session filtered to the given sex and
+     * country, via the /browse filter endpoints (the same shared filter state).
+     * Returns the interview HTML and remembers the session for parity checks.
+     */
+    private String interviewHtmlFilteredTo(String sex, String countryCode) throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        mockMvc.perform(get("/browse").session(session))
+                .andExpect(status().isOk());
+        if (sex != null) {
+            mockMvc.perform(post("/browse/filter/sex/" + sex)
+                            .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                            .session(session))
+                    .andExpect(status().isOk());
+        }
+        if (countryCode != null) {
+            mockMvc.perform(post("/browse/filter/country/" + countryCode)
+                            .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                            .session(session))
+                    .andExpect(status().isOk());
+        }
+        this.interviewSession = session;
+        return mockMvc.perform(get("/interview").session(session))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
     }
 
     /** Account + shortlist + member + one entry for the given name. */
@@ -346,6 +392,64 @@ class NameLinkIntegrationTest {
                 .andReturn().getResponse();
 
         String href = extractNameLinkHref(response.getContentAsString(), name.getName());
+        assertLinkResolves(href);
+    }
+
+    // --- interview page (#163) ---
+
+    @Test
+    void interviewPageListsMatchingNamesAndLeavesOutNonMatching() throws Exception {
+        // The sex filter admits names whose Sweden stat carries that sex
+        // (>= 10% share). Filtered to Girl, the Girl name shows and the Boy
+        // name does not.
+        GivenName girl = createNameWithSex("Intjev1" + System.nanoTime(), "Girl");
+        GivenName boy = createNameWithSex("Intjej1" + System.nanoTime(), "Boy");
+
+        String girlHtml = interviewHtmlFilteredTo("Girl", "SE");
+        extractNameLinkHref(girlHtml, girl.getName());
+        assertThat(girlHtml).doesNotContain(boy.getName());
+    }
+
+    @Test
+    void interviewPageAndBrowseAgreeForTheSameFilterState() throws Exception {
+        // Same session, same filters: the interview preview and the browse
+        // first page must list exactly the same names (#163).
+        GivenName name = createNameWithSex("Intjev2" + System.nanoTime(), "Girl");
+
+        String interviewHtml = interviewHtmlFilteredTo("Girl", "SE");
+        extractNameLinkHref(interviewHtml, name.getName());
+
+        String browseHtml = mockMvc.perform(get("/browse").session(interviewSession))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        extractNameLinkHref(browseHtml, name.getName());
+
+        // And with no filters at all, both pages still agree: the interview
+        // preview shows the same names the browse first page shows.
+        MockHttpSession fresh = new MockHttpSession();
+        mockMvc.perform(get("/browse").session(fresh)).andExpect(status().isOk());
+        String interviewAll = mockMvc.perform(get("/interview").session(fresh))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String browseAll = mockMvc.perform(get("/browse").session(fresh))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        for (Matcher m = Pattern.compile("href=\"/names/[^\"]+\"[^>]*>([^<]+)</a>")
+                .matcher(interviewAll); m.find(); ) {
+            assertThat(browseAll).as("interview name %s also on browse page 1", m.group(1))
+                    .contains(">" + m.group(1) + "</a>");
+        }
+        extractNameLinkHref(interviewAll, name.getName());
+        extractNameLinkHref(browseAll, name.getName());
+    }
+
+    @Test
+    void interviewPageLinksNonAsciiNameAndFollowsTo200() throws Exception {
+        GivenName name = createNameWithSex("Intjejä" + System.nanoTime(), "Girl");
+
+        String html = interviewHtmlFilteredTo(null, "SE");
+
+        String href = extractNameLinkHref(html, name.getName());
         assertLinkResolves(href);
     }
 }

@@ -158,6 +158,7 @@ public class InterviewController {
             // the shared filter state once the stream ends, and emit the
             // follow-up request (with tool results) if anything changed.
             List<ToolCall> pendingToolCalls = new ArrayList<>();
+            boolean[] filtersChanged = {false};
 
             Flux<String> events = stream
                 .flatMap(response -> {
@@ -181,6 +182,19 @@ public class InterviewController {
                                     "type", "toolResult",
                                     "toolName", toolCall.getFunction().getName(),
                                     "toolId", toolCall.getId() != null ? toolCall.getId() : "")));
+                                // Execute immediately: the filter state must be
+                                // current before the stream ends and any
+                                // subscriber observes the change.
+                                String result = executeFilterTool(
+                                        toolCall.getFunction().getName(),
+                                        toolCall.getFunction().getArguments());
+                                if (!result.startsWith("Unknown tool")) {
+                                    filtersChanged[0] = true;
+                                }
+                                out.add(toJson(Map.of(
+                                    "type", "filterResult",
+                                    "toolId", toolCall.getId() != null ? toolCall.getId() : "",
+                                    "result", result)));
                             }
                         } else if (delta.getContent() != null) {
                             out.add(toJson(Map.of(
@@ -193,27 +207,11 @@ public class InterviewController {
                 })
                 .thenMany(Flux.defer(() -> {
                     List<String> out = new ArrayList<>();
-                    boolean filtersChanged = false;
+                    // Tool calls were executed as they streamed in; here we only
+                    // react to whether any filter actually changed.
+                    boolean anyFiltersChanged = filtersChanged[0];
 
-                    for (ToolCall toolCall : pendingToolCalls) {
-                        String toolName = toolCall.getFunction().getName();
-                        String arguments = toolCall.getFunction().getArguments();
-
-                        // Execute the filter mutation against the shared state.
-                        // Any recognized filter tool counts as a change; unknown
-                        // tools are simply ignored.
-                        String result = executeFilterTool(toolName, arguments);
-                        if (!result.startsWith("Unknown tool")) {
-                            filtersChanged = true;
-                        }
-
-                        out.add(toJson(Map.of(
-                            "type", "filterResult",
-                            "toolId", toolCall.getId() != null ? toolCall.getId() : "",
-                            "result", result)));
-                    }
-
-                    if (filtersChanged) {
+                    if (anyFiltersChanged) {
                         // Tell the page to refresh its candidate list.
                         out.add(toJson(Map.of("type", "filtersChanged")));
 
