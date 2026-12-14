@@ -17,6 +17,7 @@ The fetch process generates a CSV file with columns:
 """
 
 import csv
+import os
 import re
 from pathlib import Path
 from typing import Optional
@@ -28,8 +29,9 @@ from .config import OUTPUT_DIR
 # Wikidata SPARQL endpoint
 WIKIDATA_SPARQL_URL = "https://query.wikidata.org/sparql"
 
-# User-Agent header is required by Wikidata
-USER_AGENT = "baiby-name-pipeline/0.1 (https://github.com/niah9119/baiby-name; niclas.ahlstrand@gmail.com)"
+# User-Agent header is required by Wikidata. Deliberately generic: set the variable to add
+# contact details rather than committing anyone's address here.
+USER_AGENT = os.environ.get("WIKIMEDIA_USER_AGENT", "famous-bearer-import/0.1")
 
 # Data directory for raw Wikidata responses
 WIKIDATA_RAW_DIR = OUTPUT_DIR.parent / "wikidata" / "raw"

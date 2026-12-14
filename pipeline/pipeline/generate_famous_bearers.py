@@ -11,6 +11,7 @@ Constraints that are not optional:
   * one country per query   -- five in a VALUES block also times out
 """
 import csv
+import os
 import re
 import sys
 import time
@@ -19,7 +20,8 @@ from collections import OrderedDict
 import requests
 
 SPARQL = "https://query.wikidata.org/sparql"
-UA = "baiby-name-pipeline/0.1 (https://github.com/niah9119/baiby-name; niclas.ahlstrand@gmail.com)"
+# Deliberately generic: set the variable to add contact details rather than committing them.
+UA = os.environ.get("WIKIMEDIA_USER_AGENT", "famous-bearer-import/0.1")
 
 # NOTE: Denmark is Q756617 (Kingdom of Denmark), NOT Q35 (Denmark).
 # P27 on Danish people points at the Kingdom: 59,661 humans vs 1.
