@@ -20,7 +20,7 @@
     <description>BaibyName - Helping expecting parents choose baby names</description>
 
     <properties>
-        <java.version>21</java.version>
+        <java.version>25</java.version>
         <testcontainers.version>1.21.3</testcontainers.version>
     </properties>
 
