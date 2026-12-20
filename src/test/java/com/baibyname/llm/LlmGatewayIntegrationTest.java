@@ -47,6 +47,31 @@ class LlmGatewayIntegrationTest {
         }
 
         @Test
+        void chatCompletionStream_sendsTheRequestInTheApisShapeWithoutNulls() throws Exception {
+            // vLLM rejects a message carrying "name": null with a 400, which
+            // left the Interview chat permanently "unavailable".
+            wireMockServer.stubFor(post(urlEqualTo("/v1/chat/completions"))
+                    .willReturn(aResponse()
+                            .withStatus(200)
+                            .withHeader("Content-Type", "text/event-stream")
+                            .withBody("data: [DONE]\n\n")));
+
+            ChatCompletionRequest request = ChatCompletionRequest.builder()
+                    .messages(List.of(ChatMessage.system("Be brief."), ChatMessage.user("Hello")))
+                    .tools(List.of(InterviewTool.setSexTool()))
+                    .stream(true)
+                    .build();
+            llmGateway.chatCompletionStream(request).collectList().block(java.time.Duration.ofSeconds(10));
+
+            String body = wireMockServer.getAllServeEvents().get(0).getRequest().getBodyAsString();
+            assertThat(body)
+                    .doesNotContain("null")
+                    .contains("\"role\":\"system\"")
+                    .contains("\"stream\":true")
+                    .contains("\"name\":\"set_sex\"");
+        }
+
+        @Test
         void chatCompletion_returnsFullResponse() throws Exception {
             // Given: WireMock stub for a successful chat completion response
             // Using simple response without tool_calls or usage to avoid complex JSON

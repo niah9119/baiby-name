@@ -1,8 +1,11 @@
 package com.baibyname.llm;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.json.Jackson2JsonEncoder;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
@@ -28,9 +31,14 @@ public class DefaultLlmGateway implements LlmGateway {
 
         this.objectMapper = new ObjectMapper()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-                .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
+                .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+                .setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
+        // Requests go out in the API's own shape: snake_case (tool_calls,
+        // tool_call_id) and no nulls - vLLM rejects a message with "name": null.
         this.webClient = WebClient.builder()
+                .codecs(codecs -> codecs.defaultCodecs().jackson2JsonEncoder(
+                        new Jackson2JsonEncoder(objectMapper, MediaType.APPLICATION_JSON)))
                 .baseUrl(config.getBaseUrl())
                 .defaultHeaders(headers -> {
                     if (config.getApiKey() != null && !config.getApiKey().isEmpty()) {

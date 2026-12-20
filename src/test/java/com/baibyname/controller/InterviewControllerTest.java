@@ -1,48 +1,59 @@
 package com.baibyname.controller;
 
-import com.baibyname.llm.*;
+import com.baibyname.dto.CandidateWithMembership;
 import com.baibyname.llm.ChatCompletionRequest;
+import com.baibyname.llm.ChatMessage;
+import com.baibyname.llm.LlmGateway;
+import com.baibyname.llm.StreamedResponse;
+import com.baibyname.llm.StreamedToolCalls;
+import com.baibyname.llm.ToolCall;
 import com.baibyname.service.BrowseService;
 import com.baibyname.service.FilterState;
 import com.baibyname.service.FilterStateService;
+import com.baibyname.service.InterviewFilterTools;
 import com.baibyname.service.ShortlistService;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.PageRequest;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import reactor.core.publisher.Flux;
-import reactor.test.StepVerifier;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import org.mockito.ArgumentCaptor;
-
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Unit tests for InterviewController using mocked LLM gateway.
- * <p>
- * Note: Tests that verify the SSE stream content use StepVerifier directly
- * on the Flux returned by the controller. This avoids the race condition
- * in MockHttpServletResponse where the reactive thread writes to the response
- * while the test thread reads from it. MockMvc tests are kept only for non-async
- * endpoints that don't involve reactive streams.
+ * Unit tests for InterviewController with a mocked LLM gateway.
+ *
+ * <p>Stream tests call the controller directly and collect the Flux, which
+ * avoids racing MockMvc's async response. Applying tool calls to the real
+ * session state is covered in {@code NameLinkIntegrationTest} and
+ * {@code InterviewFilterToolsTest}.</p>
  */
 @WebMvcTest(InterviewController.class)
-@ContextConfiguration(classes = {InterviewController.class, FilterStateService.class})
+@ContextConfiguration(classes = {InterviewController.class, com.baibyname.config.WebConfig.class})
 class InterviewControllerTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
     private MockMvc mockMvc;
@@ -57,31 +68,28 @@ class InterviewControllerTest {
     private FilterStateService filterStateService;
 
     @MockBean
+    private InterviewFilterTools filterTools;
+
+    @MockBean
     private BrowseService browseService;
 
     @MockBean
     private ShortlistService shortlistService;
 
     private FilterState filterState;
-    private FilterStateService realFilterStateService;
 
     @BeforeEach
     void setUp() {
-        // Real service behind the mock: tool executions mutate a live
-        // FilterState instead of being swallowed by a mock's defaults.
-        realFilterStateService = new FilterStateService();
-        filterState = realFilterStateService.getState();
-        when(filterStateService.getState()).thenAnswer(i -> realFilterStateService.getState());
-        Page<com.baibyname.dto.CandidateWithMembership> emptyPage =
-                new PageImpl<>(java.util.List.of(), PageRequest.of(0, 10), 0);
-        when(browseService.getCandidatesForPageWithMembership(any(PageRequest.class))).thenReturn(emptyPage);
-        when(shortlistService.getShortlistNameIds()).thenReturn(java.util.Set.of());
+        filterState = new FilterState();
+        when(filterStateService.getState()).thenReturn(filterState);
+        when(browseService.getCandidatesForPageWithMembership(any(PageRequest.class)))
+                .thenReturn(new PageImpl<CandidateWithMembership>(List.of(), PageRequest.of(0, 10), 0));
+        when(shortlistService.getShortlistNameIds()).thenReturn(Set.of());
     }
 
     @Test
     @WithMockUser
     void interviewPageRendersSuccessfully() throws Exception {
-        // Act
         mockMvc.perform(get("/interview"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("interview"));
@@ -90,228 +98,183 @@ class InterviewControllerTest {
     @Test
     @WithMockUser
     void interviewPageShowsFilterState() throws Exception {
-        // Setup: Set filter state with some values
         filterState.getSexes().add("Boy");
         filterState.getCountries().add("SE");
 
-        // Act
         mockMvc.perform(get("/interview"))
                 .andExpect(status().isOk())
-                .andExpect(view().name("interview"))
                 .andExpect(model().attribute("filterState", filterState));
     }
 
     @Test
     @WithMockUser
-    void interviewPage_withFilterState_showsCorrectFilters() throws Exception {
-        // Setup: Set filter state with some values
-        filterState.getSexes().add("Boy");
-        filterState.getCountries().add("SE");
-        filterState.setPopularityFilter("common_lately");
-
-        // Act
-        mockMvc.perform(get("/interview"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("interview"));
-    }
-
-    @Test
-    @WithMockUser
     void getState_returnsCurrentFilterState() throws Exception {
-        // Setup: Set filter state
         filterState.getSexes().add("Girl");
         filterState.getCountries().add("NO");
 
-        // Act
         mockMvc.perform(get("/interview/state"))
                 .andExpect(status().isOk())
                 .andExpect(content().json("{\"sexes\":[\"Girl\"],\"countries\":[\"NO\"],\"celebrityFilter\":null,\"popularityFilter\":null}"));
     }
 
+    // --- the chat stream ---
+
     @Test
-    @WithMockUser
-    void interviewPage_defaultLocaleIsEnglish() throws Exception {
-        // Act
-        mockMvc.perform(get("/interview"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("interview"));
+    void streamChat_withEmptyStream_returnsDone() throws Exception {
+        when(llmGateway.isAvailable()).thenReturn(true);
+        when(llmGateway.chatCompletionStream(any(ChatCompletionRequest.class))).thenReturn(Flux.empty());
+
+        assertThat(types(collect(interviewController.streamChat("Hello", Locale.ENGLISH))))
+                .containsExactly("done");
     }
 
-    // === Tests using StepVerifier to avoid race conditions ===
-
     @Test
-    @WithMockUser
     void streamChat_whenLlmUnavailable_returnsFriendlyMessage() {
-        // Setup: Mock LLM as unavailable
         when(llmGateway.isAvailable()).thenReturn(false);
 
-        // Call the controller method directly and use StepVerifier
-        Flux<String> flux = interviewController.streamChat("Hello", Locale.ENGLISH);
+        List<JsonNode> events = collect(interviewController.streamChat("Hello", Locale.ENGLISH));
 
-        // Verify the stream content - should contain unavailable message and done
-        StepVerifier.create(flux)
-                .expectNextMatches(s -> s.contains("\"type\":\"message\"") && s.contains("unavailable"))
-                .expectNextMatches(s -> s.contains("\"type\":\"done\""))
-                .expectComplete()
-                .verify();
+        assertThat(types(events)).containsExactly("message", "done");
+        assertThat(events.get(0).get("content").asText()).contains("currently unavailable");
     }
 
     @Test
-    @WithMockUser
-    void streamChat_withEmptyStream_returnsDone() throws Exception {
-        // Setup: Mock LLM as available and return an empty response
+    void streamChat_whenStreamFailsMidway_endsWithFriendlyMessage() throws Exception {
         when(llmGateway.isAvailable()).thenReturn(true);
-        doAnswer(invocation -> Flux.<StreamedResponse>empty()).when(llmGateway).chatCompletionStream(any(ChatCompletionRequest.class));
-
-        // Call the controller method directly and use StepVerifier
-        Flux<String> flux = interviewController.streamChat("I want boy names", Locale.ENGLISH);
-
-        // Verify the stream content - should end with "done"
-        StepVerifier.create(flux)
-                .expectNextMatches(s -> s.contains("\"type\":\"done\""))
-                .expectComplete()
-                .verify();
-    }
-
-    @Test
-    @WithMockUser
-    void streamChat_forwardsAvailableCheckOnExceptions() throws Exception {
-        // Setup: Mock LLM gateway to return a Flux that errors when subscribed
-        doReturn(Flux.<StreamedResponse>error(new LlmGateway.LlmUnavailableException("Connection failed")))
-            .when(llmGateway).chatCompletionStream(any());
-
-        // Call the controller method directly and use StepVerifier
-        Flux<String> flux = interviewController.streamChat("Hello", Locale.ENGLISH);
-
-        // Verify the stream content - should contain unavailable message and done
-        StepVerifier.create(flux)
-                .expectNextMatches(s -> s.contains("\"type\":\"message\"") && s.contains("unavailable"))
-                .expectNextMatches(s -> s.contains("\"type\":\"done\""))
-                .expectComplete()
-                .verify();
-    }
-
-    @Test
-    @WithMockUser
-    void interviewPage_usesSameCandidateQueryAsBrowse() throws Exception {
-        // #163: the interview page and /browse must agree - both read the
-        // candidate list through BrowseService with the shared filter state.
-        mockMvc.perform(get("/interview"))
-                .andExpect(status().isOk());
-
-        verify(browseService).getCandidatesForPageWithMembership(PageRequest.of(0, 10));
-    }
-
-    @Test
-    @WithMockUser
-    void candidateListFragment_rendersSeparately() throws Exception {
-        // GET /interview/candidates refreshes the list when the conversation
-        // changes a filter; it returns the fragment, not a full page.
-        mockMvc.perform(get("/interview/candidates"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("interview :: candidate-list"));
-    }
-
-    @Test
-    @WithMockUser
-    void streamChat_executesFilterToolCallsAgainstSharedState() throws Exception {
-        // Setup: LLM available, emits one set_sex tool call, then finishes;
-        // the follow-up call (carrying the tool result) returns an explanation.
-        when(llmGateway.isAvailable()).thenReturn(true);
-
-        ChatMessage toolDelta = streamedToolCall("call_1", "set_sex", "{\"sex\":\"Girl\"}");
-        StreamedResponse toolCallResponse = streamedResponse(toolDelta);
-        StreamedResponse explanationResponse = streamedResponse(
-                streamedTextDelta("Done - I set the sex filter to Girl."));
-
         when(llmGateway.chatCompletionStream(any(ChatCompletionRequest.class)))
-                .thenReturn(Flux.just(toolCallResponse), Flux.just(explanationResponse));
+                .thenReturn(Flux.error(new RuntimeException("connection reset")));
 
-        // Act: call the controller directly and collect the events
-        Flux<String> flux = interviewController.streamChat("I want girl names", Locale.ENGLISH);
-        java.util.List<String> events = flux.collectList().block(java.time.Duration.ofSeconds(5));
+        List<JsonNode> events = collect(interviewController.streamChat("Hello", Locale.ENGLISH));
 
-        // The stream ends with the LLM's explanation and done.
-        assertThat(events).hasSizeGreaterThanOrEqualTo(2);
-        assertThat(events.get(events.size() - 1)).contains("\"type\":\"done\"");
-        assertThat(events.get(events.size() - 2))
-                .contains("\"type\":\"message\"").contains("Girl");
+        assertThat(types(events)).containsExactly("message", "done");
+        assertThat(events.get(0).get("content").asText()).contains("currently unavailable");
+    }
 
-        // The tool call was executed and its result carried back to the LLM
-        // in a follow-up request, so it can explain the change.
-        ArgumentCaptor<ChatCompletionRequest> requestCaptor =
-                ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        verify(llmGateway, times(2)).chatCompletionStream(requestCaptor.capture());
-        ChatCompletionRequest followUp = requestCaptor.getAllValues().get(1);
-        assertThat(followUp.getMessages())
-                .anySatisfy(m -> {
-                    assertThat(m.getRole()).isEqualTo(ChatMessage.Role.TOOL);
-                    assertThat(m.getContent()).contains("Girl");
-                });
+    @Test
+    void streamChat_streamsReplyTextAndOffersAllInterviewTools() throws Exception {
+        when(llmGateway.isAvailable()).thenReturn(true);
+        when(llmGateway.chatCompletionStream(any(ChatCompletionRequest.class)))
+                .thenReturn(Flux.just(response(text("Boy or ")), response(text("girl names?"))));
+
+        List<JsonNode> events = collect(interviewController.streamChat("Hello", Locale.ENGLISH));
+
+        assertThat(types(events)).containsExactly("message", "message", "done");
+        assertThat(events.get(0).get("content").asText() + events.get(1).get("content").asText())
+                .isEqualTo("Boy or girl names?");
+        verify(llmGateway).chatCompletionStream(argThat(request -> request.getTools().stream()
+                .map(tool -> tool.getFunction().getName()).toList()
+                .containsAll(List.of("set_sex", "set_countries", "set_popularity",
+                        "set_celebrity", "request_rerank"))));
+    }
+
+    @Test
+    void streamChat_joinsStreamedToolCallFragmentsIntoOneEventAndLeavesStateAlone() throws Exception {
+        // A real OpenAI-compatible stream sends the name first, then the
+        // argument JSON in pieces that carry only the call's index.
+        when(llmGateway.isAvailable()).thenReturn(true);
+        when(llmGateway.chatCompletionStream(any(ChatCompletionRequest.class)))
+                .thenReturn(Flux.just(
+                        response(text("Girl names it is.")),
+                        response(toolCallFragment(0, "call_1", "set_sex", "")),
+                        response(toolCallFragment(0, null, null, "{\"sex\":")),
+                        response(toolCallFragment(0, null, null, "\"Girl\"}")),
+                        response(toolCallFragment(1, "call_2", "set_countries", "{\"countries\":[\"SE\"]}"))));
+
+        List<JsonNode> events = collect(interviewController.streamChat("Girls, in Sweden", Locale.ENGLISH));
+
+        assertThat(types(events)).containsExactly("message", "toolCalls", "done");
+        List<StreamedToolCalls.Call> calls = List.of(objectMapper.treeToValue(
+                events.get(1).get("calls"), StreamedToolCalls.Call[].class));
+        assertThat(calls).containsExactly(
+                new StreamedToolCalls.Call("set_sex", "{\"sex\":\"Girl\"}"),
+                new StreamedToolCalls.Call("set_countries", "{\"countries\":[\"SE\"]}"));
+        // The stream runs off the request thread, where the session-scoped
+        // filter state is out of reach: it must not apply anything itself.
+        verifyNoInteractions(filterTools);
+        verify(filterStateService, never()).addSex(any());
+        verify(filterStateService, never()).addCountry(any());
+    }
+
+    // --- applying tool calls ---
+
+    @Test
+    @WithMockUser
+    void applyToolCalls_appliesTheCallsOnceAndReturnsTheRefreshedList() throws Exception {
+        when(filterTools.apply(anyList())).thenReturn(true);
+
+        mockMvc.perform(post("/interview/filters").with(csrf())
+                        .param("calls", "[{\"name\":\"set_sex\",\"arguments\":\"{\\\"sex\\\":\\\"Girl\\\"}\"}]"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("interview :: candidate-list"))
+                .andExpect(header().string("X-Filters-Changed", "true"));
+
+        verify(filterTools, times(1)).apply(
+                List.of(new StreamedToolCalls.Call("set_sex", "{\"sex\":\"Girl\"}")));
+        verify(browseService).getCandidatesForPageWithMembership(
+                PageRequest.of(0, InterviewController.CANDIDATE_PREVIEW_SIZE));
     }
 
     @Test
     @WithMockUser
-    void streamChat_withoutToolCalls_doesNotTouchFilterState() throws Exception {
-        when(llmGateway.isAvailable()).thenReturn(true);
-        doAnswer(invocation -> Flux.<StreamedResponse>empty())
-                .when(llmGateway).chatCompletionStream(any(ChatCompletionRequest.class));
+    void applyToolCalls_reportsWhenNothingChanged() throws Exception {
+        when(filterTools.apply(anyList())).thenReturn(false);
 
-        Flux<String> flux = interviewController.streamChat("Hello", Locale.ENGLISH);
-
-        StepVerifier.create(flux)
-                .expectNextMatches(s -> s.contains("\"type\":\"done\""))
-                .expectComplete()
-                .verify();
-
-        assertThat(filterState.getSexes()).isEmpty();
-        verify(llmGateway, times(1)).chatCompletionStream(any());
+        mockMvc.perform(post("/interview/filters").with(csrf()).param("calls", "[]"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Filters-Changed", "false"));
     }
 
-    // --- helpers to build streamed LLM responses ---
+    @Test
+    @WithMockUser
+    void applyToolCalls_rejectsMalformedCalls() throws Exception {
+        mockMvc.perform(post("/interview/filters").with(csrf()).param("calls", "not json"))
+                .andExpect(status().isBadRequest());
 
-    private StreamedResponse streamedResponse(ChatMessage delta) {
+        verifyNoInteractions(filterTools);
+    }
+
+    // --- helpers ---
+
+    private List<JsonNode> collect(Flux<String> flux) {
+        List<JsonNode> events = new ArrayList<>();
+        for (String event : flux.collectList().block(Duration.ofSeconds(5))) {
+            try {
+                events.add(objectMapper.readTree(event));
+            } catch (Exception e) {
+                throw new AssertionError("SSE event is not JSON: " + event, e);
+            }
+        }
+        return events;
+    }
+
+    private List<String> types(List<JsonNode> events) {
+        return events.stream().map(e -> e.get("type").asText()).toList();
+    }
+
+    private StreamedResponse response(ChatMessage delta) {
         StreamedResponse response = new StreamedResponse();
         StreamedResponse.Choice choice = new StreamedResponse.Choice();
         choice.setDelta(delta);
-        response.setChoices(java.util.List.of(choice));
+        response.setChoices(List.of(choice));
         return response;
     }
 
-    private ChatMessage streamedTextDelta(String content) {
+    private ChatMessage text(String content) {
         ChatMessage delta = new ChatMessage();
         delta.setContent(content);
         return delta;
     }
 
-    private ChatMessage streamedToolCall(String id, String name, String arguments) {
+    private ChatMessage toolCallFragment(int index, String id, String name, String arguments) {
         ToolCall call = new ToolCall();
+        call.setIndex(index);
         call.setId(id);
         ToolCall.Function function = new ToolCall.Function();
         function.setName(name);
         function.setArguments(arguments);
         call.setFunction(function);
         ChatMessage delta = new ChatMessage();
-        delta.setToolCalls(java.util.List.of(call));
+        delta.setToolCalls(List.of(call));
         return delta;
-    }
-
-    private String toJson(Map<String, Object> map) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("{");
-        boolean first = true;
-        for (var entry : map.entrySet()) {
-            if (!first) sb.append(", ");
-            first = false;
-            sb.append("\"").append(entry.getKey()).append("\":");
-            Object value = entry.getValue();
-            if (value instanceof String) {
-                sb.append("\"").append(value).append("\"");
-            } else {
-                sb.append(value);
-            }
-        }
-        sb.append("}");
-        return sb.toString();
     }
 }

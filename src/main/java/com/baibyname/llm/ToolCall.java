@@ -7,11 +7,21 @@ import java.util.Map;
  */
 public class ToolCall {
 
+    /** Position of this call in a streamed response; each streamed fragment carries it. */
+    private Integer index;
     private String id;
     private String type;
     private Function function;
 
     public ToolCall() {
+    }
+
+    public Integer getIndex() {
+        return index;
+    }
+
+    public void setIndex(Integer index) {
+        this.index = index;
     }
 
     public String getId() {

@@ -1,32 +1,45 @@
 package com.baibyname.controller;
 
 import com.baibyname.dto.CandidateWithMembership;
-import com.baibyname.llm.*;
+import com.baibyname.llm.ChatCompletionRequest;
+import com.baibyname.llm.ChatMessage;
+import com.baibyname.llm.LlmGateway;
+import com.baibyname.llm.StreamedResponse;
+import com.baibyname.llm.StreamedToolCalls;
 import com.baibyname.service.BrowseService;
 import com.baibyname.service.FilterState;
 import com.baibyname.service.FilterStateService;
+import com.baibyname.service.InterviewFilterTools;
 import com.baibyname.service.ShortlistService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
-
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Controller for the Interview feature - LLM-led conversation that sets filters.
  *
- * <p>This controller provides an SSE endpoint for streaming chat responses.
- * Tool calls the LLM makes are executed server-side against the shared
- * filter state ({@link FilterStateService}), which is the single source of
- * truth for the Candidate List on both the interview and browse pages.</p>
+ * <p>The chat streams over SSE. When the LLM calls filter tools, the stream
+ * joins the streamed pieces and hands the whole calls to the page, which posts
+ * them to {@code POST /interview/filters}. They are applied there, on a request
+ * thread with the user's session, because the filter state is session-scoped
+ * and the reactive stream's thread has no session.</p>
  *
  * <p>Per ADR 0001, the LLM never produces names - the candidate list shown
  * next to the chat always comes from {@link BrowseService}, the same query
@@ -38,20 +51,32 @@ import java.util.Set;
 @RequestMapping("/interview")
 public class InterviewController {
 
+    private static final Logger logger = LoggerFactory.getLogger(InterviewController.class);
+
     /** Number of candidates shown next to the chat; /browse holds the full list. */
-    private static final int CANDIDATE_PREVIEW_SIZE = 10;
+    static final int CANDIDATE_PREVIEW_SIZE = 10;
+
+    private static final String CANDIDATE_LIST_FRAGMENT = "interview :: candidate-list";
+
+    static final String FILTERS_CHANGED_HEADER = "X-Filters-Changed";
 
     private final LlmGateway llmGateway;
     private final FilterStateService filterStateService;
+    private final InterviewFilterTools filterTools;
     private final BrowseService browseService;
     private final ShortlistService shortlistService;
+    private final MessageSource messageSource;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public InterviewController(LlmGateway llmGateway, FilterStateService filterStateService,
-                               BrowseService browseService, ShortlistService shortlistService) {
+                               InterviewFilterTools filterTools, BrowseService browseService,
+                               ShortlistService shortlistService, MessageSource messageSource) {
         this.llmGateway = llmGateway;
         this.filterStateService = filterStateService;
+        this.filterTools = filterTools;
         this.browseService = browseService;
         this.shortlistService = shortlistService;
+        this.messageSource = messageSource;
     }
 
     /**
@@ -71,42 +96,35 @@ public class InterviewController {
     }
 
     /**
-     * Render the candidate-list fragment on its own.
+     * Apply the tool calls the LLM made in the last chat turn, then render the
+     * refreshed candidate list for the page to swap in.
      *
-     * <p>Used to refresh the names next to the chat when the conversation
-     * changes a filter (the SSE stream emits a {@code filtersChanged} event
-     * that the page swaps this fragment in for). Same query and filter state
-     * as /browse, so the results are identical.</p>
+     * <p>The {@value #FILTERS_CHANGED_HEADER} response header says whether any
+     * filter changed, so the page only reports a change that happened.</p>
      *
+     * @param calls the whole tool calls, as the stream's {@code toolCalls} event gave them
      * @param model the model to populate
+     * @param response the response, for the header
      * @return the candidate-list fragment
      */
-    @GetMapping("/candidates")
-    public String candidateListFragment(Model model) {
+    @PostMapping("/filters")
+    public String applyToolCalls(@RequestParam String calls, Model model, HttpServletResponse response) {
+        boolean changed = filterTools.apply(parseCalls(calls));
+        response.setHeader(FILTERS_CHANGED_HEADER, Boolean.toString(changed));
         populateCandidateModel(model);
-        return "interview :: candidate-list";
+        return CANDIDATE_LIST_FRAGMENT;
     }
 
     /**
      * SSE endpoint for streaming chat responses.
      *
-     * <p>The endpoint sends chat messages as server-sent events. Each event is
-     * a JSON object with {@code type}, {@code content}, and optional {@code toolResult}.</p>
-     *
-     * <p>{@code type} can be:
+     * <p>Each event is a JSON object whose {@code type} is one of:
      * <ul>
-     *   <li>{@code message} - a chat message from the assistant</li>
-     *   <li>{@code toolResult} - the LLM asked to change a filter</li>
-     *   <li>{@code filtersChanged} - the shared filter state was mutated;
-     *       the page should refresh its candidate list from
-     *       {@code GET /interview/candidates}</li>
+     *   <li>{@code message} - a piece of the assistant's reply, in {@code content}</li>
+     *   <li>{@code toolCalls} - the whole filter tool calls of this turn, in
+     *       {@code calls}; the page posts them to {@code /interview/filters}</li>
      *   <li>{@code done} - the stream is complete</li>
      * </ul>
-     *
-     * <p>Filter-setting tool calls are executed server-side against the shared
-     * filter state, then re-sent to the LLM so it can explain the change and
-     * continue the conversation (ADR 0001: it sets filters, it never produces
-     * names).</p>
      *
      * @param message the user message
      * @param locale the current locale for system prompt language
@@ -116,142 +134,65 @@ public class InterviewController {
     @ResponseBody
     public Flux<String> streamChat(@RequestParam String message,
                                    @RequestParam(defaultValue = "en") Locale locale) {
-        // Get current filter state for system prompt
-        FilterState currentState = filterStateService.getState();
-
-        // Build system prompt based on locale
-        String systemPrompt = buildSystemPrompt(locale, currentState);
-
-        // Build initial user message
-        List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.system(systemPrompt));
-        messages.add(ChatMessage.user(message));
-
-        // Build request with tool definitions
         ChatCompletionRequest request = ChatCompletionRequest.builder()
-            .messages(messages)
-            .tools(List.of(
-                InterviewTool.setSexTool(),
-                InterviewTool.setCountriesTool(),
-                InterviewTool.setPopularityTool(),
-                InterviewTool.setCelebrityTool()
-            ))
+            .messages(List.of(
+                ChatMessage.system(buildSystemPrompt(locale, filterStateService.getState())),
+                ChatMessage.user(message)))
+            .tools(InterviewFilterTools.definitions())
             .stream(true)
             .build();
 
-        // Check LLM availability. Per ADR 0002 the page itself still loads and
-        // lists names for the current filters; only the chat degrades.
+        // Per ADR 0002 the page itself still loads and lists names for the
+        // current filters; only the chat degrades.
+        Flux<String> unavailable = Flux.defer(() -> Flux.just(
+            event(Map.of("type", "message", "content", unavailableMessage(locale))),
+            event(Map.of("type", "done"))));
         if (!llmGateway.isAvailable()) {
-            return Flux.just(
-                toJson(Map.of("type", "message", "content", getUnavailableMessage(locale))),
-                toJson(Map.of("type", "done")));
+            return unavailable;
         }
 
+        Flux<StreamedResponse> stream;
         try {
-            Flux<StreamedResponse> stream = llmGateway.chatCompletionStream(request);
-
-            // Collect tool calls the LLM emits in the stream, run them against
-            // the shared filter state once the stream ends, and emit the
-            // follow-up request (with tool results) if anything changed.
-            List<ToolCall> pendingToolCalls = new ArrayList<>();
-            boolean[] filtersChanged = {false};
-
-            Flux<String> events = stream
-                .flatMap(response -> {
-                    List<String> out = new ArrayList<>();
-
-                    for (var choice : response.getChoices()) {
-                        var delta = choice.getDelta();
-                        if (delta == null) {
-                            continue;
-                        }
-                        var toolCalls = delta.getToolCalls();
-
-                        if (toolCalls != null && !toolCalls.isEmpty()) {
-
-                            for (var toolCall : toolCalls) {
-                                if (toolCall.getFunction() == null
-                                        || toolCall.getFunction().getName() == null) {
-                                    continue;
-                                }
-                                pendingToolCalls.add(toolCall);
-                                out.add(toJson(Map.of(
-                                    "type", "toolResult",
-                                    "toolName", toolCall.getFunction().getName(),
-                                    "toolId", toolCall.getId() != null ? toolCall.getId() : "")));
-                                // Execute immediately: the filter state must be
-                                // current before the stream ends and any
-                                // subscriber observes the change.
-                                String result = executeFilterTool(
-                                        toolCall.getFunction().getName(),
-                                        toolCall.getFunction().getArguments());
-                                if (!result.startsWith("Unknown tool")) {
-                                    filtersChanged[0] = true;
-                                }
-                                out.add(toJson(Map.of(
-                                    "type", "filterResult",
-                                    "toolId", toolCall.getId() != null ? toolCall.getId() : "",
-                                    "result", result)));
-                            }
-                        } else if (delta.getContent() != null) {
-
-                            out.add(toJson(Map.of(
-                                "type", "message",
-                                "content", delta.getContent())));
-                        }
-                    }
-
-                    return Flux.fromIterable(out);
-                })
-                .thenMany(Flux.defer(() -> {
-                    List<String> out = new ArrayList<>();
-                    // Tool calls were executed as they streamed in; here we only
-                    // react to whether any filter actually changed.
-                    boolean anyFiltersChanged = filtersChanged[0];
-
-                    if (anyFiltersChanged) {
-                        // Tell the page to refresh its candidate list.
-                        out.add(toJson(Map.of("type", "filtersChanged")));
-
-                        // Re-send to the LLM with the tool results so it can
-                        // explain the change and continue the conversation.
-                        ChatCompletionRequest followUpRequest = buildFollowUpRequest(
-                                locale, message, pendingToolCalls);
-
-                        Flux<String> followUpEvents;
-                        try {
-                            followUpEvents = llmGateway.chatCompletionStream(followUpRequest)
-                                .flatMapIterable(next -> {
-                                    List<String> followOut = new ArrayList<>();
-                                    for (var choice : next.getChoices()) {
-                                        var delta = choice.getDelta();
-                                        if (delta != null && delta.getContent() != null) {
-                                            followOut.add(toJson(Map.of(
-                                                "type", "message",
-                                                "content", delta.getContent())));
-                                        }
-                                    }
-                                    return followOut;
-                                });
-                        } catch (LlmGateway.LlmUnavailableException e) {
-                            // The follow-up call failed; the filter change still stands.
-                            followUpEvents = Flux.empty();
-                        }
-
-                        return followUpEvents.concatWith(
-                                Flux.just(toJson(Map.of("type", "done"))));
-                    }
-
-                    out.add(toJson(Map.of("type", "done")));
-                    return Flux.fromIterable(out);
-                }));
-
-            return events;
+            stream = llmGateway.chatCompletionStream(request);
         } catch (LlmGateway.LlmUnavailableException e) {
-            return Flux.just(
-                toJson(Map.of("type", "message", "content", getUnavailableMessage(locale))),
-                toJson(Map.of("type", "done")));
+            return unavailable;
         }
+
+        StreamedToolCalls toolCalls = new StreamedToolCalls();
+        return stream
+            .concatMapIterable(response -> replyPieces(response, toolCalls))
+            .concatWith(Flux.defer(() -> {
+                List<StreamedToolCalls.Call> calls = toolCalls.calls();
+                return calls.isEmpty()
+                    ? Flux.empty()
+                    : Flux.just(event(Map.of("type", "toolCalls", "calls", calls)));
+            }))
+            .concatWith(Flux.just(event(Map.of("type", "done"))))
+            .onErrorResume(e -> {
+                logger.warn("Interview chat stream failed: {}", e.toString());
+                return unavailable;
+            });
+    }
+
+    /** Collect tool-call fragments and turn reply text into {@code message} events. */
+    private List<String> replyPieces(StreamedResponse response, StreamedToolCalls toolCalls) {
+        List<String> events = new ArrayList<>();
+        if (response.getChoices() == null) {
+            return events;
+        }
+        for (var choice : response.getChoices()) {
+            var delta = choice.getDelta();
+            if (delta == null) {
+                continue;
+            }
+            if (delta.getToolCalls() != null) {
+                delta.getToolCalls().forEach(toolCalls::add);
+            }
+            if (delta.getContent() != null && !delta.getContent().isEmpty()) {
+                events.add(event(Map.of("type", "message", "content", delta.getContent())));
+            }
+        }
+        return events;
     }
 
     /**
@@ -280,140 +221,27 @@ public class InterviewController {
                         PageRequest.of(0, CANDIDATE_PREVIEW_SIZE));
         model.addAttribute("candidates", candidates);
         model.addAttribute("filterState", filterStateService.getState());
-        Set<Long> shortlistNameIds = shortlistService.getShortlistNameIds();
-        model.addAttribute("shortlistNameIds", shortlistNameIds);
-        model.addAttribute("candidatePreviewSize", CANDIDATE_PREVIEW_SIZE);
+        model.addAttribute("shortlistNameIds", shortlistService.getShortlistNameIds());
     }
 
-    /**
-     * Execute a filter-setting tool call from the LLM against the shared
-     * filter state. The LLM never produces names (#163) - filter tools only.
-     *
-     * @param toolName the tool name
-     * @param arguments the raw JSON arguments
-     * @return a human-readable summary of the change
-     */
-    private String executeFilterTool(String toolName, String arguments) {
-        switch (toolName) {
-            case "set_sex": {
-                String sex = extractStringArgument(arguments, "sex");
-                if ("Boy".equals(sex) || "Girl".equals(sex)) {
-                    if (!filterStateService.getState().getSexes().contains(sex)) {
-                        filterStateService.addSex(sex);
-                    }
-                    return "Sex filter set to: " + sex;
-                }
-                return "Unknown tool: " + toolName + " (invalid sex: " + sex + ")";
-            }
-            case "set_countries": {
-                // Replace the country filters with exactly what the tool listed,
-                // so the state reflects the LLM's choice.
-                List<String> countries = extractArrayArgument(arguments, "countries");
-                filterStateService.getState().getCountries().clear();
-                filterStateService.getState().getCountries().addAll(countries);
-                filterStateService.updateState(filterStateService.getState());
-                return "Countries filter set to: " + countries;
-            }
-            case "set_popularity": {
-                String filterType = extractStringArgument(arguments, "filterType");
-                if ("common_lately".equals(filterType) || "uncommon_lately".equals(filterType)) {
-                    filterStateService.setPopularityFilter(filterType);
-                    return "Popularity filter set to: " + filterType;
-                }
-                return "Unknown tool: " + toolName + " (invalid filterType: " + filterType + ")";
-            }
-            case "set_celebrity": {
-                Boolean value = extractBooleanArgument(arguments, "withCelebrity");
-                filterStateService.setCelebrityFilter(value);
-                return "Celebrity filter set to: " + value;
-            }
-            default:
-                return "Unknown tool: " + toolName;
+    private List<StreamedToolCalls.Call> parseCalls(String calls) {
+        try {
+            return objectMapper.readValue(calls, new TypeReference<List<StreamedToolCalls.Call>>() { });
+        } catch (JsonProcessingException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "calls is not a list of tool calls");
         }
     }
 
-    /**
-     * Build the follow-up request that carries the executed tool results back
-     * to the LLM, so it can explain the change and continue the conversation.
-     *
-     * @param locale the current locale
-     * @param userMessage the user message the conversation was on
-     * @param toolCalls the filter tool calls the LLM emitted
-     * @return the follow-up request
-     */
-    private ChatCompletionRequest buildFollowUpRequest(Locale locale, String userMessage,
-                                                       List<ToolCall> toolCalls) {
-        List<ChatMessage> followUp = new ArrayList<>();
-        followUp.add(ChatMessage.system(buildSystemPrompt(locale, filterStateService.getState())));
-        followUp.add(ChatMessage.user(userMessage));
-        for (ToolCall toolCall : toolCalls) {
-            followUp.add(ChatMessage.tool(
-                    executeFilterTool(toolCall.getFunction().getName(),
-                            toolCall.getFunction().getArguments()),
-                    toolCall.getFunction().getName()));
+    private String event(Map<String, Object> fields) {
+        try {
+            return objectMapper.writeValueAsString(fields);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("SSE event could not be serialised", e);
         }
-        return ChatCompletionRequest.builder()
-            .messages(followUp)
-            .stream(true)
-            .build();
     }
 
-    private String extractStringArgument(String json, String key) {
-        // Simple JSON string extraction
-        String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"";
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(pattern).matcher(json);
-        if (matcher.find()) {
-            return matcher.group(1);
-        }
-        return null;
-    }
-
-    /**
-     * Extract a string-array argument from JSON, e.g. {@code {"countries": ["SE","NO"]}}.
-     */
-    private List<String> extractArrayArgument(String json, String key) {
-        List<String> values = new ArrayList<>();
-        if (json == null) {
-            return values;
-        }
-        int keyIndex = json.indexOf("\"" + key + "\"");
-        if (keyIndex < 0) {
-            return values;
-        }
-        int bracketStart = json.indexOf('[', keyIndex);
-        if (bracketStart < 0) {
-            return values;
-        }
-        int bracketEnd = json.indexOf(']', bracketStart);
-        if (bracketEnd < 0) {
-            return values;
-        }
-        String array = json.substring(bracketStart + 1, bracketEnd);
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("\"([^\"]*)\"").matcher(array);
-        while (matcher.find()) {
-            values.add(matcher.group(1));
-        }
-        return values;
-    }
-
-    /**
-     * Extract a boolean argument from JSON, e.g. {@code {"withCelebrity": true}}.
-     * Returns null when the value is null or absent.
-     */
-    private Boolean extractBooleanArgument(String json, String key) {
-        if (json == null) {
-            return null;
-        }
-        String pattern = "\"" + key + "\"\\s*:\\s*(true|false|null)";
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(pattern).matcher(json);
-        if (!matcher.find()) {
-            return null;
-        }
-        return switch (matcher.group(1)) {
-            case "true" -> Boolean.TRUE;
-            case "false" -> Boolean.FALSE;
-            default -> null;
-        };
+    private String unavailableMessage(Locale locale) {
+        return messageSource.getMessage("advice.unavailable", null, locale);
     }
 
     /**
@@ -447,13 +275,14 @@ public class InterviewController {
         prompt.append("5. Use the tools to mutate the shared filter state.\n\n");
 
         prompt.append("Current filter state:\n");
-        appendFilterStateLines(prompt, currentState);
+        appendFilterStateLines(prompt, currentState, "Sex", "Countries", "Popularity", "Celebrity");
 
         prompt.append("\nAvailable tools:\n");
         prompt.append("- set_sex(sex): Set sex filter to 'Boy' or 'Girl'\n");
         prompt.append("- set_countries(countries): Set country codes array\n");
         prompt.append("- set_popularity(filterType): Set to 'common_lately' or 'uncommon_lately'\n");
-        prompt.append("- set_celebrity(withCelebrity): Set to true or false\n\n");
+        prompt.append("- set_celebrity(withCelebrity): Set to true or false\n");
+        prompt.append("- request_rerank(threshold, taste): Note the user's taste in their own words, for ranking the list\n\n");
 
         prompt.append("Respond in English. Keep responses concise and helpful.");
         return prompt.toString();
@@ -473,67 +302,33 @@ public class InterviewController {
         prompt.append("5. Använd verktygen för att ändra den delade filterstatusen.\n\n");
 
         prompt.append("Aktuell filterstatus:\n");
-        appendFilterStateLines(prompt, currentState);
+        appendFilterStateLines(prompt, currentState, "Kön", "Länder", "Popularitet", "Kändis");
 
         prompt.append("\nTillgängliga verktyg:\n");
         prompt.append("- set_sex(sex): Ställ in könsfilter till 'Boy' eller 'Girl'\n");
         prompt.append("- set_countries(countries): Ställ in landskoder som array\n");
         prompt.append("- set_popularity(filterType): Ställ in till 'common_lately' eller 'uncommon_lately'\n");
-        prompt.append("- set_celebrity(withCelebrity): Ställ in till true eller false\n\n");
+        prompt.append("- set_celebrity(withCelebrity): Ställ in till true eller false\n");
+        prompt.append("- request_rerank(threshold, taste): Anteckna användarens smak med egna ord, för att rangordna listan\n\n");
 
         prompt.append("Svara på svenska. Håll svar kortfattade och hjälpsamma.");
         return prompt.toString();
     }
 
-    /** Append the current filter state to a prompt, shared by both languages. */
-    private void appendFilterStateLines(StringBuilder prompt, FilterState currentState) {
+    /** Append the current filter state to a prompt, with labels in the prompt's language. */
+    private void appendFilterStateLines(StringBuilder prompt, FilterState currentState,
+                                        String sex, String countries, String popularity, String celebrity) {
         if (!currentState.getSexes().isEmpty()) {
-            prompt.append("- Sex: ").append(currentState.getSexes()).append("\n");
+            prompt.append("- ").append(sex).append(": ").append(currentState.getSexes()).append("\n");
         }
         if (!currentState.getCountries().isEmpty()) {
-            prompt.append("- Countries: ").append(currentState.getCountries()).append("\n");
+            prompt.append("- ").append(countries).append(": ").append(currentState.getCountries()).append("\n");
         }
         if (currentState.getPopularityFilter() != null) {
-            prompt.append("- Popularity: ").append(currentState.getPopularityFilter()).append("\n");
+            prompt.append("- ").append(popularity).append(": ").append(currentState.getPopularityFilter()).append("\n");
         }
         if (currentState.getCelebrityFilter() != null) {
-            prompt.append("- Celebrity: ").append(currentState.getCelebrityFilter()).append("\n");
-        }
-    }
-
-    private String toJson(Map<String, Object> map) {
-        // Simple JSON serialization
-        StringBuilder sb = new StringBuilder();
-        sb.append("{");
-        boolean first = true;
-        for (var entry : map.entrySet()) {
-            if (!first) sb.append(", ");
-            first = false;
-            sb.append("\"").append(entry.getKey()).append("\":");
-            Object value = entry.getValue();
-            if (value instanceof String) {
-                sb.append("\"").append(escapeJson((String) value)).append("\"");
-            } else {
-                sb.append(value);
-            }
-        }
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private String escapeJson(String value) {
-        return value.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
-    }
-
-    private String getUnavailableMessage(Locale locale) {
-        if ("sv".equals(locale.getLanguage())) {
-            return "Tjänsten är för tillfället inte tillgänglig. Försök igen senare.";
-        } else {
-            return "The service is currently unavailable. Please try again later.";
+            prompt.append("- ").append(celebrity).append(": ").append(currentState.getCelebrityFilter()).append("\n");
         }
     }
 }

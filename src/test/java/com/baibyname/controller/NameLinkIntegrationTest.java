@@ -16,6 +16,7 @@ import com.baibyname.repository.ShareLinkRepository;
 import com.baibyname.repository.ShortlistEntryRepository;
 import com.baibyname.repository.ShortlistMemberRepository;
 import com.baibyname.repository.ShortlistRepository;
+import com.baibyname.llm.LlmGateway;
 import com.baibyname.service.FilterStateService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -88,6 +90,8 @@ class NameLinkIntegrationTest {
     @Autowired
     private FilterStateService filterStateService;
 
+    @Autowired
+    private LlmGateway llmGateway;
 
     private Country sweden;
     private MockHttpSession interviewSession;
@@ -155,13 +159,13 @@ class NameLinkIntegrationTest {
                 .andExpect(status().isOk());
         if (sex != null) {
             mockMvc.perform(post("/browse/filter/sex/" + sex)
-                            .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                            .with(csrf())
                             .session(session))
                     .andExpect(status().isOk());
         }
         if (countryCode != null) {
             mockMvc.perform(post("/browse/filter/country/" + countryCode)
-                            .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                            .with(csrf())
                             .session(session))
                     .andExpect(status().isOk());
         }
@@ -211,7 +215,7 @@ class NameLinkIntegrationTest {
         // The filter POST returns the rendered candidate-list fragment itself
         // (browse :: browse-content), which is what the browser swaps in.
         return mockMvc.perform(post("/browse/filter/country/SE")
-                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .with(csrf())
                         .session(session))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
@@ -235,6 +239,12 @@ class NameLinkIntegrationTest {
                 .matcher(html);
         assertThat(m.find()).as("link to /names/ with anchor text '%s' present", name).isTrue();
         return m.group(1);
+    }
+
+    /** The anchor texts of all /names/ links, in page order. */
+    private java.util.List<String> linkedNames(String html) {
+        return Pattern.compile("<a[^>]+href=\"/names/[^\"]+\"[^>]*>([^<]+)</a>").matcher(html)
+                .results().map(m -> m.group(1)).toList();
     }
 
     /** Follow the extracted href and assert it resolves with 200 (not a 404). */
@@ -407,70 +417,81 @@ class NameLinkIntegrationTest {
         GivenName boy = createNameWithSex("Intjej1" + System.nanoTime(), "Boy");
 
         String girlHtml = interviewHtmlFilteredTo("Girl", "SE");
-        extractNameLinkHref(girlHtml, girl.getName());
-        assertThat(girlHtml).doesNotContain(boy.getName());
+
+        assertThat(linkedNames(girlHtml)).contains(girl.getName()).doesNotContain(boy.getName());
+    }
+
+    @Test
+    void interviewPageShowsTheCandidateListOnce() throws Exception {
+        String html = interviewHtmlFilteredTo("Girl", "SE");
+
+        assertThat(Pattern.compile("id=\"interview-candidates\"").matcher(html).results().count())
+                .isEqualTo(1);
     }
 
     @Test
     void interviewPageAndBrowseAgreeForTheSameFilterState() throws Exception {
         // Same session, same filters: the interview preview and the browse
-        // first page must list exactly the same names (#163).
+        // first page (both 10 names) list exactly the same names in the same order.
         GivenName name = createNameWithSex("Intjev2" + System.nanoTime(), "Girl");
 
         String interviewHtml = interviewHtmlFilteredTo("Girl", "SE");
-        extractNameLinkHref(interviewHtml, name.getName());
-
         String browseHtml = mockMvc.perform(get("/browse").session(interviewSession))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        extractNameLinkHref(browseHtml, name.getName());
 
-        // And with no filters at all, both pages still agree: the interview
-        // preview shows the same names the browse first page shows.
-        MockHttpSession fresh = new MockHttpSession();
-        mockMvc.perform(get("/browse").session(fresh)).andExpect(status().isOk());
-        String interviewAll = mockMvc.perform(get("/interview").session(fresh))
+        assertThat(linkedNames(interviewHtml)).contains(name.getName())
+                .isEqualTo(linkedNames(browseHtml));
+    }
+
+    @Test
+    void interviewToolCallsChangeTheSessionFiltersOnceAndRefreshTheList() throws Exception {
+        // The page posts the LLM's tool calls back; they must change this
+        // session's Filters - the same ones /browse reads - and the returned
+        // fragment must list the newly matching names.
+        GivenName girl = createNameWithSex("IntTool" + System.nanoTime(), "Girl");
+        GivenName boy = createNameWithSex("IntToolb" + System.nanoTime(), "Boy");
+        MockHttpSession session = new MockHttpSession();
+        mockMvc.perform(get("/interview").session(session)).andExpect(status().isOk());
+
+        String calls = "[{\"name\":\"set_sex\",\"arguments\":\"{\\\"sex\\\":\\\"Girl\\\"}\"},"
+                + "{\"name\":\"set_countries\",\"arguments\":\"{\\\"countries\\\":[\\\"SE\\\"]}\"}]";
+        MockHttpServletResponse first = mockMvc.perform(post("/interview/filters")
+                        .with(csrf()).session(session).param("calls", calls))
+                .andExpect(status().isOk())
+                .andReturn().getResponse();
+
+        assertThat(first.getHeader("X-Filters-Changed")).isEqualTo("true");
+        assertThat(linkedNames(first.getContentAsString()))
+                .contains(girl.getName()).doesNotContain(boy.getName());
+
+        String browseHtml = mockMvc.perform(get("/browse").session(session))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        String browseAll = mockMvc.perform(get("/browse").session(fresh))
+        assertThat(linkedNames(browseHtml)).isEqualTo(linkedNames(first.getContentAsString()));
+
+        // Sending the same calls again changes nothing: each applies once.
+        MockHttpServletResponse second = mockMvc.perform(post("/interview/filters")
+                        .with(csrf()).session(session).param("calls", calls))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        for (Matcher m = Pattern.compile("href=\"/names/[^\"]+\"[^>]*>([^<]+)</a>")
-                .matcher(interviewAll); m.find(); ) {
-            assertThat(browseAll).as("interview name %s also on browse page 1", m.group(1))
-                    .contains(">" + m.group(1) + "</a>");
-        }
-        extractNameLinkHref(interviewAll, name.getName());
-        extractNameLinkHref(browseAll, name.getName());
+                .andReturn().getResponse();
+        assertThat(second.getHeader("X-Filters-Changed")).isEqualTo("false");
+        assertThat(linkedNames(second.getContentAsString()))
+                .isEqualTo(linkedNames(first.getContentAsString()));
     }
 
     @Test
     void interviewPageRendersNamesWhenLlmUnavailable() throws Exception {
         // ADR 0002: with the LLM down, the interview page must still load and
         // list names for the current filters - only the conversation degrades.
+        // Nothing listens on the test profile's LLM endpoint; check that
+        // rather than assume it, so this test cannot pass with an LLM up.
+        assertThat(llmGateway.isAvailable()).as("LLM unreachable in this test").isFalse();
         GivenName name = createNameWithSex("IntejLlm" + System.nanoTime(), "Girl");
 
-        // The context starts with no LLM reachable (nothing listens on the
-        // configured endpoint), so DefaultLlmGateway.isAvailable() is false -
-        // exactly the ADR 0002 scenario. Filter to the name's own sex and
-        // country through the shared filter state, as the interview
-        // conversation would, so the narrowed list is deterministic.
-        MockHttpSession session = new MockHttpSession();
-        mockMvc.perform(get("/browse").session(session)).andExpect(status().isOk());
-        mockMvc.perform(post("/browse/filter/sex/Girl")
-                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
-                        .session(session))
-                .andExpect(status().isOk());
-        mockMvc.perform(post("/browse/filter/country/SE")
-                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
-                        .session(session))
-                .andExpect(status().isOk());
+        String html = interviewHtmlFilteredTo("Girl", "SE");
 
-        String html = mockMvc.perform(get("/interview").session(session))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-
-        extractNameLinkHref(html, name.getName());
+        assertThat(linkedNames(html)).contains(name.getName());
     }
 
     @Test
