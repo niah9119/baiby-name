@@ -108,7 +108,7 @@
 
             <div id="chat-container">
                 <!-- Chat Messages Area -->
-                <div id="chat-messages">
+                <div id="chat-messages" th:data-filters-updated="#{interview.filtersUpdated}">
                     <div class="chat-message assistant">
                         <p class="message-content" th:text="#{introduction.message}">Hello! I'm here to help you find the perfect name for your baby. Let's start with a simple question: Would you like to filter by boy names, girl names, or both?</p>
                     </div>
@@ -128,10 +128,59 @@
                     <button id="send-btn" th:text="#{chat.send}">Send</button>
                 </div>
             </div>
+
+            <!-- Candidate List: the first names matching the current Filters, from the
+                 same query and filter state as /browse, so both pages agree (#163).
+                 Rendered from the database, never from the LLM (ADR 0001), and works
+                 without the LLM (ADR 0002). POST /interview/filters re-renders it when
+                 the conversation changes a filter. -->
+            <div id="interview-candidates" th:fragment="candidate-list" class="mt-8">
+                <div class="bg-white rounded-xl shadow-sm p-6">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-semibold text-gray-900" th:text="#{candidate.list.title}">Candidate Names</h2>
+                        <span class="text-sm text-gray-500" th:text="#{candidate.list.count(${candidates.totalElements})}">
+                            0 names found
+                        </span>
+                    </div>
+
+                    <div th:if="${candidates.empty}" class="text-center py-12">
+                        <i class="fa-solid fa-search text-6xl text-gray-300 mb-4"></i>
+                        <p class="text-gray-500 text-lg" th:text="#{candidate.list.empty}">No names found matching your filters.</p>
+                    </div>
+
+                    <div th:unless="${candidates.empty}" class="space-y-4">
+                        <div th:each="candidate : ${candidates}"
+                             class="bg-gray-50 rounded-lg p-4 border border-gray-200 hover:border-blue-300 transition-colors">
+                            <div class="flex items-start justify-between">
+                                <!-- min-w-0 so this column shrinks and the heart button never wraps away -->
+                                <div class="min-w-0">
+                                    <h3 class="text-xl font-bold text-gray-900">
+                                        <a th:href="@{'/names/' + ${#uris.escapePathSegment(candidate.name)}}"
+                                           th:text="${candidate.name}"
+                                           th:data-orig="${candidate.name}"
+                                           class="text-gray-900 hover:text-blue-600 hover:underline">Name</a>
+                                    </h3>
+                                </div>
+                                <div class="flex gap-2">
+                                    <th:block th:insert="~{browse :: heart-button(${candidate.id}, ${candidate.isInShortlist()})}" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Total matches; /browse holds the full, paginated list. -->
+                    <div class="mt-4 text-center">
+                        <a th:href="@{/browse}" class="text-blue-600 hover:underline text-sm font-medium"
+                           th:text="#{interview.candidates.viewAll(${candidates.totalElements})}">
+                            View all 1,234 matching names in Browse
+                        </a>
+                    </div>
+                </div>
+            </div>
         </div>
     </main>
 
-    <!-- HTMX Script for SSE -->
+    <!-- Chat over SSE; filter tool calls are applied by POST /interview/filters -->
     <script>
         document.addEventListener('DOMContentLoaded', function() {
             const chatMessages = document.getElementById('chat-messages');
@@ -139,29 +188,32 @@
             const sendBtn = document.getElementById('send-btn');
             const busyIndicator = document.getElementById('busy-indicator');
 
-            // Create EventSource for SSE
             let eventSource = null;
-            let lastToolResult = null;
 
-            function startSSE() {
+            function startSSE(message) {
                 if (eventSource) {
                     eventSource.close();
                 }
 
-                eventSource = new EventSource('/interview/stream?message=' + encodeURIComponent('Start interview'));
+                // One bubble per reply: the stream sends it in pieces.
+                let reply = null;
+
+                eventSource = new EventSource('/interview/stream?message=' + encodeURIComponent(message));
 
                 eventSource.onmessage = function(event) {
                     try {
                         const data = JSON.parse(event.data);
 
                         if (data.type === 'message') {
-                            addChatMessage('assistant', data.content);
-                        } else if (data.type === 'toolResult') {
-                            addChatMessage('toolResult', 'Filter updated: ' + data.toolName);
+                            if (!reply) {
+                                reply = addChatMessage('assistant', '');
+                            }
+                            reply.textContent += data.content;
+                            chatMessages.scrollTop = chatMessages.scrollHeight;
+                        } else if (data.type === 'toolCalls') {
+                            applyToolCalls(data.calls);
                         } else if (data.type === 'done') {
-                            eventSource.close();
-                            sendBtn.disabled = false;
-                            showBusy(false);
+                            finish();
                         }
                     } catch (e) {
                         console.error('Error parsing SSE message:', e);
@@ -170,22 +222,68 @@
 
                 eventSource.onerror = function(error) {
                     console.error('SSE error:', error);
-                    eventSource.close();
-                    sendBtn.disabled = false;
-                    showBusy(false);
+                    finish();
                 };
+            }
+
+            function finish() {
+                eventSource.close();
+                sendBtn.disabled = false;
+                showBusy(false);
+            }
+
+            // The server checks and applies the calls in a normal request (the
+            // filter state lives in the session), then returns the refreshed list.
+            function applyToolCalls(calls) {
+                const headers = {'Content-Type': 'application/x-www-form-urlencoded'};
+                const csrfToken = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
+                const csrfHeaderName = document.querySelector('meta[name="_csrf_header"]')?.getAttribute('content');
+                if (csrfToken && csrfHeaderName) {
+                    headers[csrfHeaderName] = csrfToken;
+                }
+                fetch('/interview/filters', {
+                    method: 'POST',
+                    headers: headers,
+                    body: new URLSearchParams({calls: JSON.stringify(calls)})
+                })
+                    .then(function(response) {
+                        if (!response.ok) {
+                            throw new Error('HTTP ' + response.status);
+                        }
+                        const changed = response.headers.get('X-Filters-Changed') === 'true';
+                        return response.text().then(function(html) { return {changed: changed, html: html}; });
+                    })
+                    .then(function(result) {
+                        const current = document.getElementById('interview-candidates');
+                        current.outerHTML = result.html;
+                        const updated = document.getElementById('interview-candidates');
+                        if (window.htmx) {
+                            htmx.process(updated);
+                        }
+                        if (result.changed) {
+                            addChatMessage('tool-result', chatMessages.dataset.filtersUpdated);
+                        }
+                    })
+                    .catch(function(e) {
+                        console.error('Applying filter changes failed:', e);
+                    });
             }
 
             function showBusy(show) {
                 busyIndicator.style.display = show ? 'flex' : 'none';
             }
 
+            // textContent, never innerHTML: the text comes from the user or the LLM.
             function addChatMessage(role, content) {
                 const div = document.createElement('div');
                 div.className = 'chat-message ' + role;
-                div.innerHTML = '<p class="message-content">' + content + '</p>';
+                const p = document.createElement('p');
+                p.className = 'message-content';
+                p.textContent = content;
+                div.appendChild(p);
                 chatMessages.appendChild(div);
                 chatMessages.scrollTop = chatMessages.scrollHeight;
+                return p;
             }
 
             // Send message on button click
@@ -193,16 +291,13 @@
                 const message = chatInput.value.trim();
                 if (!message) return;
 
-                // Add user message to chat
                 addChatMessage('user', message);
                 chatInput.value = '';
 
-                // Show busy indicator
                 sendBtn.disabled = true;
                 showBusy(true);
 
-                // Start SSE stream
-                startSSE();
+                startSSE(message);
             });
 
             // Send message on Enter key
@@ -212,11 +307,12 @@
                 }
             });
 
-            // Update filter state via HTMX when filter changes
-            document.addEventListener('htmx:afterRequest', function(evt) {
-                // Refresh chat status if needed
-                if (evt.detail.request.xhr.getResponseHeader('Content-Type')?.includes('application/json')) {
-                    // Handle JSON response
+            // Add CSRF token to HTMX requests (shortlist toggles in the list).
+            document.body.addEventListener('htmx:configRequest', function(evt) {
+                const csrfToken = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
+                const csrfHeaderName = document.querySelector('meta[name="_csrf_header"]')?.getAttribute('content');
+                if (csrfToken && csrfHeaderName) {
+                    evt.detail.headers[csrfHeaderName] = csrfToken;
                 }
             });
         });

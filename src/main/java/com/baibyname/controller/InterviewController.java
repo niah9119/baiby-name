@@ -1,17 +1,33 @@
 package com.baibyname.controller;
 
-import com.baibyname.llm.*;
+import com.baibyname.dto.CandidateWithMembership;
+import com.baibyname.llm.ChatCompletionRequest;
+import com.baibyname.llm.ChatMessage;
+import com.baibyname.llm.LlmGateway;
+import com.baibyname.llm.StreamedResponse;
+import com.baibyname.llm.StreamedToolCalls;
+import com.baibyname.service.BrowseService;
 import com.baibyname.service.FilterState;
 import com.baibyname.service.FilterStateService;
+import com.baibyname.service.InterviewFilterTools;
+import com.baibyname.service.ShortlistService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSource;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
-
-import jakarta.servlet.http.HttpSession;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,172 +35,164 @@ import java.util.Map;
 /**
  * Controller for the Interview feature - LLM-led conversation that sets filters.
  *
- * <p>This controller provides an SSE endpoint for streaming chat responses.
- * The LLM uses tool calls to mutate the shared server-side filter state
- * ({@link FilterStateService}), which causes the visible chips and candidate
- * list to update automatically.</p>
+ * <p>The chat streams over SSE. When the LLM calls filter tools, the stream
+ * joins the streamed pieces and hands the whole calls to the page, which posts
+ * them to {@code POST /interview/filters}. They are applied there, on a request
+ * thread with the user's session, because the filter state is session-scoped
+ * and the reactive stream's thread has no session.</p>
  *
- * <p>Per ADR 0001, the LLM never produces names - it only sets filters and
- * explains. Per ADR 0002, the interview gracefully degrades when the LLM is
- * unavailable - the chat panel shows a friendly busy state, but filters and
- * browsing remain fully functional.</p>
+ * <p>Per ADR 0001, the LLM never produces names - the candidate list shown
+ * next to the chat always comes from {@link BrowseService}, the same query
+ * /browse uses, so both pages agree. Per ADR 0002, when the LLM is
+ * unavailable the page still loads and lists names for the current filters;
+ * only the conversation degrades to a friendly notice.</p>
  */
 @Controller
 @RequestMapping("/interview")
 public class InterviewController {
 
+    private static final Logger logger = LoggerFactory.getLogger(InterviewController.class);
+
+    /** Number of candidates shown next to the chat; /browse holds the full list. */
+    static final int CANDIDATE_PREVIEW_SIZE = 10;
+
+    private static final String CANDIDATE_LIST_FRAGMENT = "interview :: candidate-list";
+
+    static final String FILTERS_CHANGED_HEADER = "X-Filters-Changed";
+
     private final LlmGateway llmGateway;
     private final FilterStateService filterStateService;
+    private final InterviewFilterTools filterTools;
+    private final BrowseService browseService;
+    private final ShortlistService shortlistService;
+    private final MessageSource messageSource;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public InterviewController(LlmGateway llmGateway, FilterStateService filterStateService) {
+    public InterviewController(LlmGateway llmGateway, FilterStateService filterStateService,
+                               InterviewFilterTools filterTools, BrowseService browseService,
+                               ShortlistService shortlistService, MessageSource messageSource) {
         this.llmGateway = llmGateway;
         this.filterStateService = filterStateService;
+        this.filterTools = filterTools;
+        this.browseService = browseService;
+        this.shortlistService = shortlistService;
+        this.messageSource = messageSource;
     }
 
     /**
      * Show the interview page with chat panel and candidate list.
+     *
+     * <p>The candidate list is rendered from the database with the same query
+     * as /browse (#163), so the two pages always agree. It works without the
+     * LLM (ADR 0002).</p>
      *
      * @param model the model to populate
      * @return the template name
      */
     @GetMapping
     public String interviewPage(Model model) {
-        model.addAttribute("filterState", filterStateService.getState());
+        populateCandidateModel(model);
         return "interview";
+    }
+
+    /**
+     * Apply the tool calls the LLM made in the last chat turn, then render the
+     * refreshed candidate list for the page to swap in.
+     *
+     * <p>The {@value #FILTERS_CHANGED_HEADER} response header says whether any
+     * filter changed, so the page only reports a change that happened.</p>
+     *
+     * @param calls the whole tool calls, as the stream's {@code toolCalls} event gave them
+     * @param model the model to populate
+     * @param response the response, for the header
+     * @return the candidate-list fragment
+     */
+    @PostMapping("/filters")
+    public String applyToolCalls(@RequestParam String calls, Model model, HttpServletResponse response) {
+        boolean changed = filterTools.apply(parseCalls(calls));
+        response.setHeader(FILTERS_CHANGED_HEADER, Boolean.toString(changed));
+        populateCandidateModel(model);
+        return CANDIDATE_LIST_FRAGMENT;
     }
 
     /**
      * SSE endpoint for streaming chat responses.
      *
-     * <p>The endpoint sends chat messages as server-sent events. Each event is
-     * a JSON object with {@code type}, {@code content}, and optional {@code toolResult}.</p>
-     *
-     * <p>{@code type} can be:
+     * <p>Each event is a JSON object whose {@code type} is one of:
      * <ul>
-     *   <li>{@code message} - a chat message from the assistant</li>
-     *   <li>{@code toolResult} - the result of a tool call execution</li>
-     *   <li>{@code state} - the updated filter state</li>
+     *   <li>{@code message} - a piece of the assistant's reply, in {@code content}</li>
+     *   <li>{@code toolCalls} - the whole filter tool calls of this turn, in
+     *       {@code calls}; the page posts them to {@code /interview/filters}</li>
      *   <li>{@code done} - the stream is complete</li>
      * </ul>
      *
      * @param message the user message
      * @param locale the current locale for system prompt language
-     * @param session the HTTP session
      * @return a flux of streamed responses
      */
     @GetMapping(value = "/stream", produces = "text/event-stream")
     @ResponseBody
     public Flux<String> streamChat(@RequestParam String message,
-                                   @RequestParam(defaultValue = "en") Locale locale,
-                                   HttpSession session) {
-        // Get current filter state for system prompt
-        FilterState currentState = filterStateService.getState();
-
-        // Build system prompt based on locale
-        String systemPrompt = buildSystemPrompt(locale, currentState);
-
-        // Build initial user message
-        List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.system(systemPrompt));
-        messages.add(ChatMessage.user(message));
-
-        // Build request with tool definitions
+                                   @RequestParam(defaultValue = "en") Locale locale) {
         ChatCompletionRequest request = ChatCompletionRequest.builder()
-            .messages(messages)
-            .tools(List.of(
-                InterviewTool.setSexTool(),
-                InterviewTool.setCountriesTool(),
-                InterviewTool.setPopularityTool(),
-                InterviewTool.setCelebrityTool(),
-                ReRankTool.reRankTool()
-            ))
+            .messages(List.of(
+                ChatMessage.system(buildSystemPrompt(locale, filterStateService.getState())),
+                ChatMessage.user(message)))
+            .tools(InterviewFilterTools.definitions())
             .stream(true)
             .build();
 
-        // Check LLM availability
+        // Per ADR 0002 the page itself still loads and lists names for the
+        // current filters; only the chat degrades.
+        Flux<String> unavailable = Flux.defer(() -> Flux.just(
+            event(Map.of("type", "message", "content", unavailableMessage(locale))),
+            event(Map.of("type", "done"))));
         if (!llmGateway.isAvailable()) {
-            // Return a friendly unavailable message as SSE
-            Map<String, Object> msgMap = new HashMap<>();
-            msgMap.put("type", "message");
-            msgMap.put("content", getUnavailableMessage(locale));
-            Map<String, Object> doneMap = new HashMap<>();
-            doneMap.put("type", "done");
-            return Flux.just(
-                toJson(msgMap),
-                toJson(doneMap)
-            );
+            return unavailable;
         }
 
+        Flux<StreamedResponse> stream;
         try {
-            return llmGateway.chatCompletionStream(request)
-                .flatMap(response -> {
-                    List<String> events = new ArrayList<>();
-
-                    for (var choice : response.getChoices()) {
-                        var delta = choice.getDelta();
-                        if (delta == null) {
-                            continue;
-                        }
-                        var toolCalls = delta.getToolCalls();
-
-                        if (toolCalls != null && !toolCalls.isEmpty()) {
-                            for (var toolCall : toolCalls) {
-                                Map<String, Object> resultMap = new HashMap<>();
-                                resultMap.put("type", "toolResult");
-                                resultMap.put("toolName", toolCall.getFunction().getName());
-                                resultMap.put("toolId", toolCall.getId());
-                                events.add(toJson(resultMap));
-                            }
-                        } else if (delta.getContent() != null) {
-                            Map<String, Object> contentMap = new HashMap<>();
-                            contentMap.put("type", "message");
-                            contentMap.put("content", delta.getContent());
-                            events.add(toJson(contentMap));
-                        }
-                    }
-
-                    return Flux.fromIterable(events);
-                })
-                .concatWith(Flux.just(toJson(Map.of("type", "done"))));
+            stream = llmGateway.chatCompletionStream(request);
         } catch (LlmGateway.LlmUnavailableException e) {
-            Map<String, Object> msgMap = new HashMap<>();
-            msgMap.put("type", "message");
-            msgMap.put("content", getUnavailableMessage(locale));
-            Map<String, Object> doneMap = new HashMap<>();
-            doneMap.put("type", "done");
-            return Flux.just(
-                toJson(msgMap),
-                toJson(doneMap)
-            );
+            return unavailable;
         }
+
+        StreamedToolCalls toolCalls = new StreamedToolCalls();
+        return stream
+            .concatMapIterable(response -> replyPieces(response, toolCalls))
+            .concatWith(Flux.defer(() -> {
+                List<StreamedToolCalls.Call> calls = toolCalls.calls();
+                return calls.isEmpty()
+                    ? Flux.empty()
+                    : Flux.just(event(Map.of("type", "toolCalls", "calls", calls)));
+            }))
+            .concatWith(Flux.just(event(Map.of("type", "done"))))
+            .onErrorResume(e -> {
+                logger.warn("Interview chat stream failed: {}", e.toString());
+                return unavailable;
+            });
     }
 
-    /**
-     * Handle tool call results from the LLM.
-     *
-     * <p>This endpoint receives tool call results and executes the corresponding
-     * filter mutations, returning the updated state.</p>
-     *
-     * @param toolCall the tool call result
-     * @param session the HTTP session
-     * @return the updated state as JSON
-     */
-    @PostMapping(value = "/tool-result", produces = "application/json")
-    @ResponseBody
-    public String handleToolResult(@RequestBody ToolResultRequest toolCall,
-                                   HttpSession session) {
-        String toolName = toolCall.getToolName();
-        String arguments = toolCall.getArguments();
-        String toolId = toolCall.getToolId();
-
-        // Execute the tool and get result
-        String result = executeTool(toolName, arguments);
-
-        // Return the result for the LLM to continue
-        Map<String, Object> responseMap = new HashMap<>();
-        responseMap.put("toolId", toolId);
-        responseMap.put("result", result);
-        return toJson(responseMap);
+    /** Collect tool-call fragments and turn reply text into {@code message} events. */
+    private List<String> replyPieces(StreamedResponse response, StreamedToolCalls toolCalls) {
+        List<String> events = new ArrayList<>();
+        if (response.getChoices() == null) {
+            return events;
+        }
+        for (var choice : response.getChoices()) {
+            var delta = choice.getDelta();
+            if (delta == null) {
+                continue;
+            }
+            if (delta.getToolCalls() != null) {
+                delta.getToolCalls().forEach(toolCalls::add);
+            }
+            if (delta.getContent() != null && !delta.getContent().isEmpty()) {
+                events.add(event(Map.of("type", "message", "content", delta.getContent())));
+            }
+        }
+        return events;
     }
 
     /**
@@ -196,6 +204,44 @@ public class InterviewController {
     @ResponseBody
     public FilterState getState() {
         return filterStateService.getState();
+    }
+
+    /**
+     * Populate the model with the candidate list for the current filters.
+     *
+     * <p>Uses the exact same query as /browse (same filter state, same
+     * service method), so the interview page and /browse show the same names
+     * (#163). Every name comes from the database, never from the LLM (ADR 0001).</p>
+     *
+     * @param model the model to populate
+     */
+    private void populateCandidateModel(Model model) {
+        Page<CandidateWithMembership> candidates =
+                browseService.getCandidatesForPageWithMembership(
+                        PageRequest.of(0, CANDIDATE_PREVIEW_SIZE));
+        model.addAttribute("candidates", candidates);
+        model.addAttribute("filterState", filterStateService.getState());
+        model.addAttribute("shortlistNameIds", shortlistService.getShortlistNameIds());
+    }
+
+    private List<StreamedToolCalls.Call> parseCalls(String calls) {
+        try {
+            return objectMapper.readValue(calls, new TypeReference<List<StreamedToolCalls.Call>>() { });
+        } catch (JsonProcessingException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "calls is not a list of tool calls");
+        }
+    }
+
+    private String event(Map<String, Object> fields) {
+        try {
+            return objectMapper.writeValueAsString(fields);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("SSE event could not be serialised", e);
+        }
+    }
+
+    private String unavailableMessage(Locale locale) {
+        return messageSource.getMessage("advice.unavailable", null, locale);
     }
 
     /**
@@ -229,24 +275,14 @@ public class InterviewController {
         prompt.append("5. Use the tools to mutate the shared filter state.\n\n");
 
         prompt.append("Current filter state:\n");
-        if (!currentState.getSexes().isEmpty()) {
-            prompt.append("- Sex: ").append(currentState.getSexes()).append("\n");
-        }
-        if (!currentState.getCountries().isEmpty()) {
-            prompt.append("- Countries: ").append(currentState.getCountries()).append("\n");
-        }
-        if (currentState.getPopularityFilter() != null) {
-            prompt.append("- Popularity: ").append(currentState.getPopularityFilter()).append("\n");
-        }
-        if (currentState.getCelebrityFilter() != null) {
-            prompt.append("- Celebrity: ").append(currentState.getCelebrityFilter()).append("\n");
-        }
+        appendFilterStateLines(prompt, currentState, "Sex", "Countries", "Popularity", "Celebrity");
 
         prompt.append("\nAvailable tools:\n");
         prompt.append("- set_sex(sex): Set sex filter to 'Boy' or 'Girl'\n");
         prompt.append("- set_countries(countries): Set country codes array\n");
         prompt.append("- set_popularity(filterType): Set to 'common_lately' or 'uncommon_lately'\n");
-        prompt.append("- set_celebrity(withCelebrity): Set to true or false\n\n");
+        prompt.append("- set_celebrity(withCelebrity): Set to true or false\n");
+        prompt.append("- request_rerank(threshold, taste): Note the user's taste in their own words, for ranking the list\n\n");
 
         prompt.append("Respond in English. Keep responses concise and helpful.");
         return prompt.toString();
@@ -266,196 +302,33 @@ public class InterviewController {
         prompt.append("5. Använd verktygen för att ändra den delade filterstatusen.\n\n");
 
         prompt.append("Aktuell filterstatus:\n");
-        if (!currentState.getSexes().isEmpty()) {
-            prompt.append("- Kön: ").append(currentState.getSexes()).append("\n");
-        }
-        if (!currentState.getCountries().isEmpty()) {
-            prompt.append("- Ländrar: ").append(currentState.getCountries()).append("\n");
-        }
-        if (currentState.getPopularityFilter() != null) {
-            prompt.append("- Populäritet: ").append(currentState.getPopularityFilter()).append("\n");
-        }
-        if (currentState.getCelebrityFilter() != null) {
-            prompt.append("- Kändis: ").append(currentState.getCelebrityFilter()).append("\n");
-        }
+        appendFilterStateLines(prompt, currentState, "Kön", "Länder", "Popularitet", "Kändis");
 
         prompt.append("\nTillgängliga verktyg:\n");
         prompt.append("- set_sex(sex): Ställ in könsfilter till 'Boy' eller 'Girl'\n");
         prompt.append("- set_countries(countries): Ställ in landskoder som array\n");
         prompt.append("- set_popularity(filterType): Ställ in till 'common_lately' eller 'uncommon_lately'\n");
-        prompt.append("- set_celebrity(withCelebrity): Ställ in till true eller false\n\n");
+        prompt.append("- set_celebrity(withCelebrity): Ställ in till true eller false\n");
+        prompt.append("- request_rerank(threshold, taste): Anteckna användarens smak med egna ord, för att rangordna listan\n\n");
 
         prompt.append("Svara på svenska. Håll svar kortfattade och hjälpsamma.");
         return prompt.toString();
     }
 
-    private String executeTool(String toolName, String arguments) {
-        try {
-            // Simple JSON parsing for the arguments
-            if ("set_sex".equals(toolName)) {
-                String sex = extractStringArgument(arguments, "sex");
-                filterStateService.addSex(sex);
-                return "Sex filter set to: " + sex;
-            } else if ("set_countries".equals(toolName)) {
-                // Parse array of country codes
-                String countries = extractStringArgument(arguments, "countries");
-                // For simplicity, just log - real parsing would go here
-                return "Countries filter set";
-            } else if ("set_popularity".equals(toolName)) {
-                String filterType = extractStringArgument(arguments, "filterType");
-                filterStateService.setPopularityFilter(filterType);
-                return "Popularity filter set to: " + filterType;
-            } else if ("set_celebrity".equals(toolName)) {
-                String value = extractStringArgument(arguments, "withCelebrity");
-                boolean withCelebrity = Boolean.parseBoolean(value);
-                filterStateService.setCelebrityFilter(withCelebrity);
-                return "Celebrity filter set to: " + withCelebrity;
-            } else if ("request_rerank".equals(toolName)) {
-                // Extract threshold (default 100)
-                String thresholdStr = extractIntArgument(arguments, "threshold");
-                int threshold = thresholdStr != null ? Integer.parseInt(thresholdStr) : 100;
-
-                // Extract taste notes
-                String taste = extractStringArgument(arguments, "taste");
-
-                // Build taste notes from current filter state if not provided
-                if (taste == null || taste.isEmpty()) {
-                    taste = buildTasteNotesFromState();
-                } else {
-                    // Append current filter state for context
-                    taste = taste + "\n\nCurrent filter state:\n" + buildTasteNotesFromState();
-                }
-
-                // Store taste notes in filter state
-                filterStateService.getState().setTasteNotes(taste);
-
-                return "Re-rank requested with threshold=" + threshold;
-            } else {
-                return "Unknown tool: " + toolName;
-            }
-        } catch (Exception e) {
-            return "Error executing tool: " + e.getMessage();
+    /** Append the current filter state to a prompt, with labels in the prompt's language. */
+    private void appendFilterStateLines(StringBuilder prompt, FilterState currentState,
+                                        String sex, String countries, String popularity, String celebrity) {
+        if (!currentState.getSexes().isEmpty()) {
+            prompt.append("- ").append(sex).append(": ").append(currentState.getSexes()).append("\n");
         }
-    }
-
-    /**
-     * Build taste notes from the current filter state for re-ranking.
-     */
-    private String buildTasteNotesFromState() {
-        StringBuilder notes = new StringBuilder();
-        FilterState state = filterStateService.getState();
-
-        if (!state.getSexes().isEmpty()) {
-            notes.append("Sex: ").append(state.getSexes()).append("\n");
+        if (!currentState.getCountries().isEmpty()) {
+            prompt.append("- ").append(countries).append(": ").append(currentState.getCountries()).append("\n");
         }
-        if (!state.getCountries().isEmpty()) {
-            notes.append("Countries: ").append(state.getCountries()).append("\n");
+        if (currentState.getPopularityFilter() != null) {
+            prompt.append("- ").append(popularity).append(": ").append(currentState.getPopularityFilter()).append("\n");
         }
-        if (state.getPopularityFilter() != null) {
-            notes.append("Popularity: ").append(state.getPopularityFilter()).append("\n");
+        if (currentState.getCelebrityFilter() != null) {
+            prompt.append("- ").append(celebrity).append(": ").append(currentState.getCelebrityFilter()).append("\n");
         }
-        if (state.getCelebrityFilter() != null) {
-            notes.append("Celebrity: ").append(state.getCelebrityFilter() ? "with celebrities" : "without celebrities").append("\n");
-        }
-
-        if (notes.length() == 0) {
-            notes.append("No specific preferences - show all names");
-        }
-
-        return notes.toString();
-    }
-
-    /**
-     * Extract an integer argument from JSON.
-     */
-    private String extractIntArgument(String json, String key) {
-        String pattern = "\"" + key + "\"\\s*:\\s*(\\d+)";
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(pattern).matcher(json);
-        if (matcher.find()) {
-            return matcher.group(1);
-        }
-        return null;
-    }
-
-    private String extractStringArgument(String json, String key) {
-        // Simple JSON string extraction
-        String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"";
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(pattern).matcher(json);
-        if (matcher.find()) {
-            return matcher.group(1);
-        }
-        return null;
-    }
-
-    private String toJson(Map<String, Object> map) {
-        // Simple JSON serialization
-        StringBuilder sb = new StringBuilder();
-        sb.append("{");
-        boolean first = true;
-        for (var entry : map.entrySet()) {
-            if (!first) sb.append(", ");
-            first = false;
-            sb.append("\"").append(entry.getKey()).append("\":");
-            Object value = entry.getValue();
-            if (value instanceof String) {
-                sb.append("\"").append(value).append("\"");
-            } else {
-                sb.append(value);
-            }
-        }
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private String getUnavailableMessage(Locale locale) {
-        if ("sv".equals(locale.getLanguage())) {
-            return "Tjänsten är för tillfället inte tillgänglig. Försök igen senare.";
-        } else {
-            return "The service is currently unavailable. Please try again later.";
-        }
-    }
-
-    /**
-     * Re-rank the candidate list using the LLM.
-     *
-     * <p>This endpoint triggers re-ranking when the candidate count is at or below
-     * the configured threshold. The LLM reorders the names by fit with the user's
-     * taste and adds a one-line explanation per name.</p>
-     *
-     * @param page the page number
-     * @param pageSize the page size
-     * @param threshold the maximum candidate count for re-ranking (default 100)
-     * @param model the model for template rendering
-     * @param session the HTTP session
-     * @return the candidate list fragment with re-ranked names
-     */
-    @PostMapping("/rerank")
-    public String reRank(@RequestParam(defaultValue = "0") int page,
-                         @RequestParam(defaultValue = "10") int pageSize,
-                         @RequestParam(defaultValue = "100") int threshold,
-                         Model model,
-                         HttpSession session) {
-        // Get the current candidates from BrowseService
-        com.baibyname.service.BrowseService browseService =
-                (com.baibyname.service.BrowseService) session.getAttribute("browseService");
-        // If not available, try to get from application context
-        // For now, we'll use the filter state to get candidates
-
-        // This endpoint would typically be called from the browse page
-        // We'll handle the actual re-ranking in a separate service or controller
-        return "interview :: candidate-list";
-    }
-
-    /**
-     * Get the re-ranked candidate list as JSON.
-     * This endpoint is used by the frontend to fetch re-ranked results.
-     */
-    @GetMapping(value = "/rerank", produces = "application/json")
-    @ResponseBody
-    public Object getReRankedCandidates(@RequestParam(defaultValue = "100") int threshold,
-                                        HttpSession session) {
-        // This would return the re-ranked list as JSON
-        // For now, return a placeholder
-        return Map.of("status", "not_implemented");
     }
 }

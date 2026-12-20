@@ -283,7 +283,7 @@ public class BrowseService {
 
             // For the content, we need to fetch all matching names and deduplicate them
             // Collect results for each sex and merge them (union semantics)
-            java.util.Set<GivenName> mergedResult = new java.util.HashSet<>();
+            java.util.Set<GivenName> mergedResult = new java.util.LinkedHashSet<>(); // keeps the query's name order
 
             for (String sex : sexes) {
                 Page<GivenName> sexResult = givenNameService.findBySexShareGlobally(
@@ -320,7 +320,7 @@ public class BrowseService {
 
             // For the content, we need to fetch all matching names and deduplicate them
             // Collect results for each sex and merge them (union semantics)
-            java.util.Set<GivenName> mergedResult = new java.util.HashSet<>();
+            java.util.Set<GivenName> mergedResult = new java.util.LinkedHashSet<>(); // keeps the query's name order
 
             for (String sex : sexes) {
                 Page<GivenName> sexResult = givenNameService.findBySexShareInAllCountries(
