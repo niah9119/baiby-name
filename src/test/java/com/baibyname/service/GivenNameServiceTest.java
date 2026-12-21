@@ -64,8 +64,6 @@ class GivenNameServiceTest {
     @Autowired
     private com.baibyname.repository.NameDescriptionRepository nameDescriptionRepository;
 
-
-
     private Country country1;
     private Country country2;
 
@@ -189,8 +187,8 @@ class GivenNameServiceTest {
         // Fifteen Girl names in country1 that are Common Lately. Filtering one page of
         // candidates in memory showed 0-10 of them; every page must now be full and the
         // total must count the same set the pages come from. The Boy share of a few per
-        // cent keeps the sex filter meaningful: the old behaviour returned the ten
-        // candidates whatever their sex, and only one of these fifteen passes it.
+        // cent keeps the sex filter meaningful: the candidates of a sex-unfiltered page
+        // are not these names, and the old code returned them whatever their sex.
         long prefix = System.nanoTime();
         String tag = Long.toString(prefix);
         List<String> girls = new java.util.ArrayList<>();
@@ -200,7 +198,6 @@ class GivenNameServiceTest {
             addNameStat(name, country1, "Girl", currentYear(), 100, 10 + i);
             addNameStat(name, country1, "Boy", currentYear(), 1, 5000);
         }
-
         var page = givenNameService.findByPopularity(
                 List.of(country1), Set.of("Girl"), Set.of(), true, currentYear(), PageRequest.of(0, 10));
         assertThat(page.getContent()).hasSize(10)
@@ -283,11 +280,6 @@ class GivenNameServiceTest {
 
         var common = findAllByPopularity(tag, List.of(country1, country2), true);
         var uncommon = findAllByPopularity(tag, List.of(country1, country2), false);
-        // Each alone over the two countries: a name in both answers would show here.
-        var commonAlone = findAllByPopularity(tag, List.of(country1, country2), true);
-        var uncommonAlone = findAllByPopularity(tag, List.of(country1, country2), false);
-        assertThat(java.util.stream.Stream.concat(commonAlone.stream(), uncommonAlone.stream()))
-                .doesNotHaveDuplicates();
         var knownInAll = givenNameRepository
                 .findByNameKnownInAllCountries(List.of(country1.getId(), country2.getId()), 2, PageRequest.of(0, 500))
                 .getContent().stream().map(GivenName::getName)
@@ -303,16 +295,14 @@ class GivenNameServiceTest {
 
     @Test
     void withNoCountrySelectedPopularitySplitsEveryName() {
-        // No country selected: Common Lately is "top 100 somewhere in the last 5 years"
-        // and every other name is Uncommon Lately, statistics or not, so the two together
-        // are the whole set of names.
+        // No country selected: the filter reads over the Name Universe (CONTEXT.md).
+        // Common Lately is "top 100 somewhere in the last 5 years" and Uncommon Lately
+        // is every other name with statistics; a name with none is in neither.
         long prefix = System.nanoTime();
         String tag = Long.toString(prefix);
         var commonSomewhere = named(tag + "a", currentYear(), 50);
         var commonLongAgo = named(tag + "b", currentYear() - 6, 10);
         var knownUncommon = named(tag + "c", currentYear(), 900);
-        // No statistics at all: still Uncommon Lately, not in neither.
-        var noStats = newGivenName(tag + "d");
 
         var common = findAllByPopularity(tag, List.of(), true);
         var uncommon = findAllByPopularity(tag, List.of(), false);
@@ -321,7 +311,7 @@ class GivenNameServiceTest {
 
         assertThat(common).containsExactlyInAnyOrder(commonSomewhere.getName());
         assertThat(uncommon).as("uncommon=%s", uncommon)
-                .containsExactlyInAnyOrder(knownUncommon.getName(), commonLongAgo.getName(), noStats.getName());
+                .containsExactlyInAnyOrder(knownUncommon.getName(), commonLongAgo.getName());
         assertThat(java.util.stream.Stream.concat(common.stream(), uncommon.stream()))
                 .doesNotHaveDuplicates()
                 .containsExactlyInAnyOrderElementsOf(everyName);
@@ -348,25 +338,72 @@ class GivenNameServiceTest {
 
     @Test
     void popularityAndSexAreAppliedInOneQuery() {
-        // Sex and popularity together, with no country selected: commonGirl is the only
-        // Girl Common Lately and stays out of Uncommon Lately; the boy row of the same
-        // name is not enough to make it Common Lately on its own.
+        popularityForOneNameInAllCountries(true, false);
+    }
+
+    @Test
+    void popularityAndSexAreAppliedInOneQueryReversed() {
+        popularityForOneNameInAllCountries(false, true);
+    }
+
+    /** {@code a} is Common Lately in all five countries, {@code d} Uncommon Lately. */
+    private void popularityForOneNameInAllCountries(boolean aIsCommon, boolean dIsCommon) {
+        // Sex and popularity together, with no country selected. The share rule reads
+        // over every country with recorded births, so a name needs a row in all five
+        // for a Girl filter to keep it; among those, the Girl rank decides Common and
+        // Uncommon Lately.
         long prefix = System.nanoTime();
         String tag = Long.toString(prefix);
-        var commonGirl = named(tag + "a", currentYear(), 50);
-        addNameStat(commonGirl, country1, "Boy", currentYear() - 1, 100, 500);
-        var knownGirl = named(tag + "g", currentYear(), 900);
-        var uncommonGirl = named(tag + "c", currentYear(), 900);
+        // Two names, one row each in all five countries. The Boy filter is asserted too:
+        // it must see none of these names, which are all Girl.
+        var commonEverywhere = newGivenName(tag + "a");
+        var knownEverywhere = newGivenName(tag + "d");
+        // Only in country1: a Girl row in the top 100, but not known in all five, so
+        // with no country selected the share rule (over all countries) drops it.
+        var commonSomewhere = newGivenName(tag + "b");
+        addStatsInAllCountries(commonEverywhere, aIsCommon ? 50 : 900);
+        addStatsInAllCountries(knownEverywhere, dIsCommon ? 50 : 900);
+        addNameStat(commonSomewhere, country1, "Girl", currentYear(), 100, 50);
 
         var girls = findAllByPopularity(tag, List.of(), Set.of("Girl"), true);
         var girlsUncommon = findAllByPopularity(tag, List.of(), Set.of("Girl"), false);
+        var boys = findAllByPopularity(tag, List.of(), Set.of("Boy"), false);
 
-        assertThat(girls).as("girls=%s uncommon=%s", girls, girlsUncommon).containsExactly(commonGirl.getName());
-        assertThat(girlsUncommon).containsExactlyInAnyOrder(knownGirl.getName(), uncommonGirl.getName());
+        var expectedCommon = aIsCommon ? commonEverywhere : knownEverywhere;
+        var expectedUncommon = aIsCommon ? knownEverywhere : commonEverywhere;
+        assertThat(girls).as("girls=%s uncommon=%s boys=%s", girls, girlsUncommon, boys)
+                .containsExactlyInAnyOrder(expectedCommon.getName());
+        assertThat(girlsUncommon).containsExactly(expectedUncommon.getName());
+        // A Girl-only name is not a boy name: the Boy filters see none of them.
+        assertThat(boys).isEmpty();
+    }
+
+    /**
+     * A Girl row for the name in all five countries at the given rank, in one call, so
+     * the statement-level triggers on name_stat write one name_sex_total row per country.
+     */
+    private void addStatsInAllCountries(GivenName givenName, int rank) {
+        java.util.List<NameStat> stats = new java.util.ArrayList<>();
+        for (String code : List.of("SE", "NO", "DK", "GB", "US")) {
+            var stat = new NameStat();
+            stat.setGivenName(givenName);
+            stat.setCountry(countryByCode(code));
+            stat.setSex("Girl");
+            stat.setYear(currentYear());
+            stat.setCount(100);
+            stat.setRank(rank);
+            stat.setCreatedAt(OffsetDateTime.now());
+            stats.add(stat);
+        }
+        nameStatRepository.saveAllAndFlush(stats);
     }
 
     private int currentYear() {
         return java.time.Year.now().getValue();
+    }
+
+    private Country countryByCode(String code) {
+        return countryRepository.findByCode(code).orElseThrow();
     }
 
     /**

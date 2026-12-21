@@ -322,22 +322,25 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             Pageable pageable);
 
     /**
-     * Popularity filter with the selected countries (#171), together with the sex-share
+     * Popularity filter as a paginated query (#171), with the countries, the sex-share
      * rule and the category. Every condition is in the one query, so the page and its
      * total describe the same set and every page is full; filtering one page of names
      * afterwards gave short or empty pages and a total that counted a different set.
      *
-     * <p>Common Lately is "a top-100 row in any of the last 5 years" in every selected
-     * country -- counted as distinct countries, so three such rows in one country are not
-     * three countries -- and Uncommon Lately is every other name that is Known In every
-     * selected country: recorded births in each, read from {@code name_sex_total} exactly
-     * as the country filter reads it. A name missing from one selected country is in
-     * neither, so the two together cover every name known in the selected countries.
+     * <p>Common Lately is "a top-100 row in any of the last 5 years" in every country of
+     * {@code :countryIds} -- counted as distinct countries, so three such rows in one
+     * country are not three countries. Uncommon Lately is every other name that is Known
+     * In every one of them: recorded births in each, read from {@code name_sex_total},
+     * the same way {@link #findByNameKnownInAllCountries} reads them. A name missing from
+     * one of them is in neither, so the two together cover exactly the names known in
+     * all of them.
      *
-     * <p>The share rule of #170 applies over the selected countries when sexes are
-     * selected; a name with no recorded birth in any of them has no share to fail and is
-     * kept, as the country filter alone keeps it. When no sex is selected the caller
-     * passes both sexes, so the share is the whole record.
+     * <p>The share rule of #170 applies when sexes are selected: the name must have a row
+     * in every country of {@code :countryIds} ({@code name_sex_total} has one per name,
+     * country and sex with recorded births) and the selected sexes must make up at least
+     * {@code threshold} percent of the births recorded there. When no sex is selected the
+     * caller passes both sexes, so the share is the whole record; the share condition is
+     * kept as written so that both sides of the split keep exactly the same names.
      *
      * <p>The category condition is a count comparison ({@code categoryRank}: 1 when a
      * category is selected) because Hibernate will not compare EXISTS with a parameter.
@@ -348,10 +351,9 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
      * with no top-100 row lately fails the Common Lately half and passes the Uncommon
      * Lately half on the Known In count. The caller passes every country as
      * {@code :countryIds} and its number as {@code :countryCount} when no country is
-     * selected, which makes "in every selected country" read over the Name Universe
-     * (CONTEXT.md, #171): Common Lately is a top-100 row somewhere, Uncommon Lately is
-     * every name, and a name with no recorded birth anywhere is kept by the share rule,
-     * as a name with no birth in a selected country is by the country filter.
+     * selected, which makes "in every one of them" read over the Name Universe
+     * (CONTEXT.md, #171): Common Lately is a top-100 row somewhere, Uncommon Lately every
+     * other name with statistics. A name with no recorded birth anywhere is in neither.
      */
     @Query(value = """
         SELECT gn FROM GivenName gn
@@ -386,7 +388,8 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
                 SELECT t.id.givenNameId FROM NameSexTotal t
                 WHERE t.id.countryId IN :countryIds
                 GROUP BY t.id.givenNameId
-                HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+                   AND SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
                        >= :threshold * SUM(t.total)
         ))
         AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
@@ -426,7 +429,8 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
                 SELECT t.id.givenNameId FROM NameSexTotal t
                 WHERE t.id.countryId IN :countryIds
                 GROUP BY t.id.givenNameId
-                HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+                   AND SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
                        >= :threshold * SUM(t.total)
         ))
         AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
