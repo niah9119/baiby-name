@@ -300,7 +300,7 @@ def main() -> None:
         print(format_error_rate(error_rate(read_reviewed(args.reviewed))))
     elif args.command == "decide":
         counts = decide_all(args.names, args.decision, DraftFile(args.drafts), args.note)
-        print(f"Done: {counts['done']} {args.decision}ed, {counts['not a draft']} not a draft, {counts['missing']} missing")
+        print(f"Done: {counts["done"]} recorded as {args.decision}, {counts['not a draft']} not a draft, {counts['missing']} missing")
     elif args.command == "load":
         print(format_load_report(load_descriptions(
             list(DraftFile(args.drafts).records.values()),

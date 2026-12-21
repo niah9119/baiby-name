@@ -23,6 +23,7 @@ pipeline/
 │   ├── select_names.py     # Choose the most common names for descriptions
 │   ├── fetch_wiktionary.py # Origin facts for a name, from Wiktionary
 │   ├── draft_descriptions.py # Draft origin and meaning texts for review
+│   ├── review_descriptions.py # Sample, error rate and reviewed load of drafts
 │   ├── load.py             # Load into PostgreSQL (idempotent)
 │   └── config.py           # Configuration
 └── tests/                  # Tests
@@ -304,6 +305,89 @@ It needs an OpenAI-compatible LLM server, set with `LLM_ENDPOINT` (default
 Wiktionary text is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), so the
 texts are too: credit the source and share them under the same licence. Every record keeps
 the permanent link and licence (`source_url`, `source_licence`) for the page to show.
+
+### Reviewing and Loading Origin and Meaning Texts
+
+This is the import step ADR 0001 requires. Nothing written by the LLM reaches the database
+until a person has read it and approved it. The whole process lives in
+`pipeline.review_descriptions` and works on the draft file `data/descriptions/drafts.jsonl`
+(`--drafts` to point elsewhere). Every command is offline.
+
+**1. Pick a sample and check it against an independent source.**
+
+```bash
+python -m pipeline.review_descriptions select-sample --count 100 --seed 20250612 \
+    --output data/descriptions/sample-20250612.jsonl
+```
+
+The sample is random but reproducible: the same seed and the same draft file always give the
+same names, in any order, so two people given the same seed review the same sample. Each line
+of the output holds the draft `text` next to the `sources` (title, link, and the Wiktionary
+facts the text had to be built from), the `source_url`, and two blank fields:
+
+- `verdict`: `correct`, `wrong`, or `dubious` when the text is half right. Mark a record
+  `dubious` and write `wrong` in `note` when the dubious part is in fact wrong, so it counts
+  against the draft.
+- `note`: what you checked it against, or what is wrong with it.
+
+Only records with status `draft` in English can be sampled; skipped records never can.
+
+**2. Report the error rate.**
+
+```bash
+python -m pipeline.review_descriptions error-rate --reviewed data/descriptions/sample-20250612.jsonl
+```
+
+```
+Checked 100 of 100 records (0 unreviewed).
+Wrong: 3, correct: 97.
+Error rate: 3.0% (95% confidence interval 1.0% - 6.3%).
+Verdicts: correct: 97, wrong: 3
+```
+
+The interval is a Wilson score interval, so it is meaningful even at zero errors. Unreviewed
+records are counted but left out. Record the rate on the tracking issue and decide whether it
+is good enough before going further; if it is not, fix the drafting step first.
+
+**3. Decide every record.**
+
+Each drafted record must end up `approve`, `reject` or `skip`. The decision is written back to
+the draft file with the time and an optional note; drafts, rejects and skips are never loaded.
+
+```bash
+python -m pipeline.review_descriptions decide Elsa Marie --note "checked against Etymologiebank" approve
+```
+
+`decide` refuses names that are not drafts (already decided, or skipped) and names with no
+record, and reports both counts. A rejected record keeps its text and the note saying why, so
+the next drafting run (`--redo`) can learn from it.
+
+**4. Load the approved records.**
+
+```bash
+export DATABASE_URL="postgresql://user:password@localhost:5432/baibyname"
+python -m pipeline.review_descriptions load
+```
+
+```
+Loaded 1843 new, 0 overwritten.
+Skipped 0 already in the database, 157 not approved.
+Unmatched (no row in given_name, not created): 2 - Xyz, Qwe
+```
+
+- **Only approved records** are written, to `name_description`, with the text, the permanent
+  Wiktionary link, its licence, and the review time. Records in another language than
+  `--language` (default `en`, the only language drafted so far) are reported as unusable.
+- **Names missing from `given_name` are reported, never created.** They usually mean a name
+  was never imported from any country's statistics.
+- **Transactional:** every row commits together. If anything fails partway, the database is
+  left exactly as it was.
+- **Idempotent:** re-running loads nothing twice. Text already in `name_description` is left
+  alone, even if the draft changed, unless you pass `--overwrite`, which replaces it in place
+  and updates `reviewed_at`.
+
+The tests (`tests/test_review_descriptions.py`) run all of this against a real PostgreSQL
+started with Testcontainers, with the Flyway migrations V2, V7 and V10.
 
 ## Real Download Row Counts
 
