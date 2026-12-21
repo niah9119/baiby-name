@@ -47,27 +47,15 @@ public class BrowseService {
      * of "Walter" appearing under "Girl" just because 3,632 American girls were named
      * Walter since 1880 (0.6% - technically a row, but useless to parents).
      */
-    /**
-     * Share threshold for sex filtering.
-     *
-     * A name appears under a sex when that sex accounts for at least this percentage
-     * of the name's total recorded usage in each selected country.
-     *
-     * <p>Trade-off: We use <strong>per-country</strong> computation because:
-     * <ul>
-     *   <li>It's more correct for names like "Kim" that have different sex distributions
-     *       in different countries (Boy in Sweden, Girl in USA).</li>
-     *   <li>It's consistent with the "known in all countries" intersection semantics
-     *       used throughout the application.</li>
-     *   <li>It allows the share threshold to work correctly with country filtering.</li>
-     * </ul>
-     *
-     * A 10% threshold filters out statistically insignificant occurrences while still
-     * showing names where a sex is meaningfully represented. This avoids the problem
-     * of "Walter" appearing under "Girl" just because 3,632 American girls were named
-     * Walter since 1880 (0.6% - technically a row, but useless to parents).
-     */
     public static final double SHARE_THRESHOLD = 10.0;  // 10% (percentage value)
+
+    static {
+        // The sex filter sums the selected sexes (see GivenNameRepository#findBySexShare).
+        // That equals "any selected sex alone reaches the threshold" only up to 50%.
+        if (SHARE_THRESHOLD > 50.0) {
+            throw new IllegalStateException("SHARE_THRESHOLD must be at most 50%");
+        }
+    }
 
     private final GivenNameService givenNameService;
     private final GivenNameRepository givenNameRepository;
@@ -160,9 +148,8 @@ public class BrowseService {
                     result = givenNameRepository.findAll(pageable);
                 }
             } else {
-                // Apply sex filter: for each selected sex, find names where that sex has >= 10% share
-                // Use UNION of results for multiple selected sexes
-                result = getNamesWithSexShareGlobal(state.getSexes(), pageable, state.getSubcategories());
+                // Sex filter: the selected sexes make up >= SHARE_THRESHOLD% of the name's births
+                result = givenNameService.findBySexShare(List.of(), state.getSexes(), state.getSubcategories(), pageable);
             }
         } else {
             // Countries selected: apply sex filter per country (intersection semantics)
@@ -170,14 +157,13 @@ public class BrowseService {
                 // No sex filter: find names known in all selected countries
                 if (!state.getSubcategories().isEmpty()) {
                     // Subcategory filter needs to be applied
-                    result = getNamesWithSubcategoryInCountries(countries, state.getSubcategories(), pageable);
+                    result = givenNameService.findByNameKnownInAllCountries(countries, state.getSubcategories(), pageable);
                 } else {
                     result = givenNameService.findByNameKnownInAllCountries(countries, pageable);
                 }
             } else {
-                // Apply sex filter: names must have the selected sex with >= 10% share in all countries
-                // Use UNION of results for multiple selected sexes
-                result = getNamesWithSexShareInCountries(countries, state.getSexes(), pageable, state.getSubcategories());
+                // Sex filter: same share, counted over the selected countries together
+                result = givenNameService.findBySexShare(countries, state.getSexes(), state.getSubcategories(), pageable);
             }
         }
 
@@ -219,125 +205,6 @@ public class BrowseService {
         // every row in given_name (120,909) and filtered in memory, which also touched a
         // lazy collection outside a session -- see #151.
         return givenNameRepository.findByFamousBearerSubcategories(subcategories, pageable);
-    }
-
-    /**
-     * Get names with famous bearers in the given subcategories AND matching the sex share threshold
-     * in all given countries (no sex filter).
-     * Used when subcategory filter is applied but no sex filter.
-     *
-     * @param countries list of countries
-     * @param subcategories set of subcategories to match
-     * @param pageable pagination parameters
-     * @return page of names that have a famous bearer in one of the subcategories
-     *         and are known in all specified countries
-     */
-    private Page<GivenName> getNamesWithSubcategoryInCountries(
-            List<Country> countries,
-            Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
-            Pageable pageable) {
-        // First get names known in all countries
-        Page<GivenName> baseNames = givenNameService.findByNameKnownInAllCountries(countries, pageable);
-        long totalCount = givenNameService.countByNameKnownInAllCountries(countries);
-
-        // Filter in memory for subcategory
-        List<GivenName> content = baseNames.getContent();
-        List<Long> ids = content.stream().map(GivenName::getId).toList();
-
-        List<com.baibyname.domain.FamousBearer> bearers = givenNameRepository.findFamousBearersByGivenNameIds(ids);
-
-        java.util.Map<Long, Set<com.baibyname.domain.FamousBearer.Subcategory>> subcategoriesByGivenName = new java.util.HashMap<>();
-        for (com.baibyname.domain.FamousBearer bearer : bearers) {
-            com.baibyname.domain.FamousBearer.Subcategory subcategory = bearer.getSubcategory();
-            for (com.baibyname.domain.GivenName givenName : bearer.getGivenNames()) {
-                subcategoriesByGivenName
-                        .computeIfAbsent(givenName.getId(), k -> new java.util.HashSet<>())
-                        .add(subcategory);
-            }
-        }
-
-        List<GivenName> filteredContent = content.stream()
-                .filter(gn -> {
-                    Set<com.baibyname.domain.FamousBearer.Subcategory> bearersSubcategories =
-                            subcategoriesByGivenName.get(gn.getId());
-                    return bearersSubcategories != null && bearersSubcategories.stream().anyMatch(subcategories::contains);
-                })
-                .toList();
-
-        return new PageImpl<>(filteredContent, pageable, totalCount);
-    }
-
-    /**
-     * Get names matching any of the specified sex shares, globally (all countries).
-     * Uses UNION semantics: a name appears if it matches ANY of the selected sexes.
-     *
-     * @param sexes    set of sexes to match
-     * @param pageable pagination parameters
-     * @param subcategories optional set of subcategories to filter by (if non-empty, push into query)
-     * @return page of names where at least one selected sex has >= 10% share
-     */
-    private Page<GivenName> getNamesWithSexShareGlobal(Set<String> sexes, Pageable pageable, Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories) {
-        if (subcategories.isEmpty()) {
-            // No subcategory filter: use original logic
-            long totalElements = givenNameService.countBySexShareGlobally(sexes);
-
-            // For the content, we need to fetch all matching names and deduplicate them
-            // Collect results for each sex and merge them (union semantics)
-            java.util.Set<GivenName> mergedResult = new java.util.LinkedHashSet<>(); // keeps the query's name order
-
-            for (String sex : sexes) {
-                Page<GivenName> sexResult = givenNameService.findBySexShareGlobally(
-                        sex,
-                        pageable);
-
-                mergedResult.addAll(sexResult.getContent());
-            }
-
-            return new PageImpl<>(new java.util.ArrayList<>(mergedResult), pageable, totalElements);
-        } else {
-            // Subcategory filter: use new query that combines all filters
-            long totalElements = givenNameService.countByNameWithSubcategoryAndSexShareGlobally(sexes, subcategories);
-            Page<GivenName> result = givenNameService.findByNameWithSubcategoryAndSexShareGlobally(sexes, subcategories, pageable);
-            return result;
-        }
-    }
-
-    /**
-     * Get names matching any of the specified sex shares in all given countries.
-     * Uses UNION semantics: a name appears if it matches ANY of the selected sexes
-     * with >= 10% share in ALL countries.
-     *
-     * @param countries list of countries
-     * @param sexes     set of sexes to match
-     * @param pageable  pagination parameters
-     * @param subcategories optional set of subcategories to filter by (if non-empty, push into query)
-     * @return page of names where at least one selected sex has >= 10% share in all countries
-     */
-    private Page<GivenName> getNamesWithSexShareInCountries(List<Country> countries, Set<String> sexes, Pageable pageable, Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories) {
-        if (subcategories.isEmpty()) {
-            // No subcategory filter: use original logic
-            long totalElements = givenNameService.countBySexShareInAllCountries(countries, sexes);
-
-            // For the content, we need to fetch all matching names and deduplicate them
-            // Collect results for each sex and merge them (union semantics)
-            java.util.Set<GivenName> mergedResult = new java.util.LinkedHashSet<>(); // keeps the query's name order
-
-            for (String sex : sexes) {
-                Page<GivenName> sexResult = givenNameService.findBySexShareInAllCountries(
-                        countries,
-                        sex,
-                        pageable);
-
-                mergedResult.addAll(sexResult.getContent());
-            }
-
-            return new PageImpl<>(new java.util.ArrayList<>(mergedResult), pageable, totalElements);
-        } else {
-            // Subcategory filter: use new query that combines all filters
-            long totalElements = givenNameService.countByNameWithSubcategoryAndSexShareInAllCountries(countries, sexes, subcategories);
-            Page<GivenName> result = givenNameService.findByNameWithSubcategoryAndSexShareInAllCountries(countries, sexes, subcategories, pageable);
-            return result;
-        }
     }
 
     /**

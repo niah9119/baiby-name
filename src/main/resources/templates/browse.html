@@ -15,7 +15,7 @@
             </div>
 
             <!-- Filter Controls -->
-            <div class="bg-white rounded-xl shadow-sm p-6 mb-8">
+            <div class="bg-white rounded-xl shadow-sm p-6 mb-8" data-filter-panel>
                 <h2 class="text-lg font-semibold text-gray-900 mb-4" th:text="#{browse.filters.title}">Filters</h2>
 
                 <!-- Sex Filter -->
@@ -381,6 +381,31 @@
             const csrfHeaderName = document.querySelector('meta[name="_csrf_header"]')?.getAttribute('content');
             if (csrfToken && csrfHeaderName) {
                 evt.detail.headers[csrfHeaderName] = csrfToken;
+            }
+        });
+
+        // Show a filter button's new state on click, before the server answers.
+        // The swapped-in fragment then renders the real state. Sex, country and
+        // category buttons toggle; celebrity and popularity pick one of a group.
+        const SELECTED = ['bg-blue-600', 'hover:bg-blue-700', 'text-white'];
+        const UNSELECTED = ['bg-gray-100', 'hover:bg-gray-200', 'text-gray-700'];
+        const PICK_ONE = new Set(['celebrity', 'popularity']);
+
+        function showSelected(button, selected) {
+            button.classList.remove(...(selected ? UNSELECTED : SELECTED));
+            button.classList.add(...(selected ? SELECTED : UNSELECTED));
+        }
+
+        document.body.addEventListener('click', function(evt) {
+            const button = evt.target.closest('[data-filter-panel] button[data-filter-type]');
+            if (!button) return;
+            const type = button.dataset.filterType;
+            if (PICK_ONE.has(type)) {
+                button.closest('[data-filter-panel]')
+                      .querySelectorAll(`button[data-filter-type="${type}"]`)
+                      .forEach(b => showSelected(b, b === button));
+            } else {
+                showSelected(button, !button.classList.contains('bg-blue-600'));
             }
         });
     </script>

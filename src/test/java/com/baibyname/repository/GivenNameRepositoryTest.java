@@ -180,7 +180,7 @@ class GivenNameRepositoryTest {
 
         // Act
         var result = givenNameRepository.findByNameKnownInAllCountries(
-                List.of(country1, country2), 2, PageRequest.of(0, 10));
+                List.of(country1.getId(), country2.getId()), 2, PageRequest.of(0, 10));
 
         // Assert
         assertThat(result.getContent()).hasSize(1);
@@ -209,7 +209,7 @@ class GivenNameRepositoryTest {
 
         // Act
         var result = givenNameRepository.findByNameKnownInAllCountries(
-                List.of(country1, country2), 2, PageRequest.of(0, 10));
+                List.of(country1.getId(), country2.getId()), 2, PageRequest.of(0, 10));
 
         // Assert
         assertThat(result.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -251,7 +251,7 @@ class GivenNameRepositoryTest {
 
         // Act
         long total = givenNameRepository.countByNameKnownInAllCountries(
-                List.of(country1, country2), 2);
+                List.of(country1.getId(), country2.getId()), 2);
 
         // Assert
         assertThat(total).isEqualTo(count);
