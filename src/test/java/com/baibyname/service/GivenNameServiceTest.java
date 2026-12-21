@@ -64,6 +64,7 @@ class GivenNameServiceTest {
     @Autowired
     private com.baibyname.repository.NameDescriptionRepository nameDescriptionRepository;
 
+
     private Country country1;
     private Country country2;
 
@@ -180,110 +181,216 @@ class GivenNameServiceTest {
         assertThat(total).isEqualTo(count);
     }
 
-    // --- Tests for findCommonLatelyInAllCountries ---
+    // --- Tests for findByPopularity (#171) ---
 
     @Test
-    void findCommonLatelyInAllCountries() {
-        // Setup: create a name that is common lately (rank <= 100 in last 5 years)
-        var commonName = new GivenName();
-        commonName.setName("CommonLately" + System.nanoTime());
-        commonName.setCreatedAt(OffsetDateTime.now());
-        givenNameRepository.save(commonName);
-
-        addNameStat(commonName, country1, "Boy", 2023, 100, 50);
-        addNameStat(commonName, country2, "Boy", 2022, 80, 80);
-
-        // Act
-        var result = givenNameService.findCommonLatelyInAllCountries(
-                List.of(country1, country2), 2023);
-
-        // Assert
-        assertThat(result.stream().map(GivenName::getName).collect(Collectors.toList()))
-                .contains(commonName.getName());
-    }
-
-    @Test
-    void findCommonLatelyInAllCountriesExcludesUncommonNames() {
-        // Setup: create a name that is NOT common lately (rank > 100)
-        var uncommonName = new GivenName();
-        uncommonName.setName("UncommonLately" + System.nanoTime());
-        uncommonName.setCreatedAt(OffsetDateTime.now());
-        givenNameRepository.save(uncommonName);
-
-        addNameStat(uncommonName, country1, "Boy", 2023, 50, 150);
-        addNameStat(uncommonName, country2, "Boy", 2022, 30, 200);
-
-        // Act
-        var result = givenNameService.findCommonLatelyInAllCountries(
-                List.of(country1, country2), 2023);
-
-        // Assert
-        assertThat(result.stream().map(GivenName::getName).collect(Collectors.toList()))
-                .doesNotContain(uncommonName.getName());
-    }
-
-    @Test
-    void countCommonLatelyInAllCountries() {
-        // Setup: create names that are common lately in all countries
-        int count = 2;
-        for (int i = 0; i < count; i++) {
-            var name = new GivenName();
-            name.setName("CommonCount" + i + System.nanoTime());
-            name.setCreatedAt(OffsetDateTime.now());
-            givenNameRepository.save(name);
-
-            addNameStat(name, country1, "Boy", 2023, 100, 50);
-            addNameStat(name, country2, "Boy", 2023, 80, 40);
+    void popularityWithSexFilterFillsEveryPageAndCountsTheSameSet() {
+        // Fifteen Girl names in country1 that are Common Lately. Filtering one page of
+        // candidates in memory showed 0-10 of them; every page must now be full and the
+        // total must count the same set the pages come from.
+        long prefix = System.nanoTime();
+        String tag = Long.toString(prefix);
+        List<String> girls = new java.util.ArrayList<>();
+        for (int i = 0; i < 15; i++) {
+            var name = newGivenName(tag + (char) ('a' + i));
+            girls.add(name.getName());
+            addNameStat(name, country1, "Girl", currentYear(), 100, 10 + i);
         }
 
-        // Act
-        long total = givenNameService.countCommonLatelyInAllCountries(
-                List.of(country1, country2), 2023);
+        var page = givenNameService.findByPopularity(
+                List.of(country1), Set.of("Girl"), Set.of(), true, currentYear(), PageRequest.of(0, 10));
+        assertThat(page.getContent()).hasSize(10)
+                .allMatch(n -> boyNames().stream().noneMatch(n.getName()::equals));
+        assertThat(page.getTotalElements()).isEqualTo(girls.size());
 
-        // Assert
-        assertThat(total).isEqualTo(count);
-    }
+        var second = givenNameService.findByPopularity(
+                List.of(country1), Set.of("Girl"), Set.of(), true, currentYear(), PageRequest.of(1, 10));
+        assertThat(second.getContent()).hasSize(5);
 
-    // --- Tests for findUncommonLatelyInCountries ---
-
-    @Test
-    void findUncommonLatelyInCountries() {
-        // Setup: create names that are known but NOT common lately
-        var uncommonName = new GivenName();
-        uncommonName.setName("UncommonName" + System.nanoTime());
-        uncommonName.setCreatedAt(OffsetDateTime.now());
-        givenNameRepository.save(uncommonName);
-
-        addNameStat(uncommonName, country1, "Boy", 2023, 50, 150);
-        addNameStat(uncommonName, country2, "Boy", 2023, 30, 200);
-
-        // Act
-        var result = givenNameService.findUncommonLatelyInCountries(
-                List.of(country1, country2), 2023);
-
-        // Assert
-        assertThat(result.stream().map(GivenName::getName).collect(Collectors.toList()))
-                .contains(uncommonName.getName());
+        var all = new java.util.ArrayList<String>();
+        for (int p = 0; p < page.getTotalPages(); p++) {
+            all.addAll(givenNameService.findByPopularity(
+                            List.of(country1), Set.of("Girl"), Set.of(), true, currentYear(),
+                            PageRequest.of(p, 10))
+                    .getContent().stream().map(GivenName::getName).toList());
+        }
+        assertThat(all).hasSize((int) page.getTotalElements()).doesNotHaveDuplicates()
+                .containsAll(girls);
     }
 
     @Test
-    void findUncommonLatelyInCountriesExcludesCommonNames() {
-        // Setup: create a name that IS common lately
-        var commonName = new GivenName();
-        commonName.setName("CommonName" + System.nanoTime());
-        commonName.setCreatedAt(OffsetDateTime.now());
-        givenNameRepository.save(commonName);
+    void popularityWithCategoryFindsNamesBeyondTheFirstPageOfCountryNames() {
+        // Thirteen names recorded in country1 and country2 under both sexes, so no sex
+        // filter excludes any of them. The alphabetically last one is the only Common
+        // Lately and the only one with a famous bearer, and it sits beyond the first page.
+        long prefix = System.nanoTime();
+        String tag = Long.toString(prefix);
+        List<String> names = new java.util.ArrayList<>();
+        for (int i = 0; i < 13; i++) {
+            var givenName = newGivenName(i == 12 ? tag + "z" : tag + (char) ('a' + i));
+            names.add(givenName.getName());
+            addNameStat(givenName, country1, "Girl", currentYear(), 100, i == 12 ? 50 : 500);
+            addNameStat(givenName, country1, "Boy", currentYear(), 100, i == 12 ? 50 : 500);
+            addNameStat(givenName, country2, "Girl", currentYear(), 100, i == 12 ? 50 : 500);
+            addNameStat(givenName, country2, "Boy", currentYear(), 100, i == 12 ? 50 : 500);
+            if (i == 12) {
+                var queen = new com.baibyname.domain.FamousBearer();
+                queen.setPublicName("Queen " + prefix);
+                queen.setSubcategory(com.baibyname.domain.FamousBearer.Subcategory.ROYALTY);
+                queen.setCreatedAt(OffsetDateTime.now());
+                queen.getGivenNames().add(givenName);
+                famousBearerRepository.save(queen);
+            }
+        }
+        assertThat(names).isSorted();
 
-        addNameStat(commonName, country1, "Boy", 2023, 100, 50);
-        addNameStat(commonName, country2, "Boy", 2023, 80, 80);
+        var page = givenNameService.findByPopularity(
+                List.of(country1, country2), Set.of(), Set.of(com.baibyname.domain.FamousBearer.Subcategory.ROYALTY),
+                true, currentYear(), PageRequest.of(0, 10));
 
-        // Act
-        var result = givenNameService.findUncommonLatelyInCountries(
-                List.of(country1, country2), 2023);
+        assertThat(page.getContent()).extracting(GivenName::getName).containsExactly(names.get(12));
+        assertThat(page.getTotalElements()).isEqualTo(1);
+    }
 
-        // Assert
-        assertThat(result.stream().map(GivenName::getName).collect(Collectors.toList()))
-                .doesNotContain(commonName.getName());
+    @Test
+    void commonAndUncommonLatelyPartitionTheNamesKnownInEverySelectedCountry() {
+        // With countries selected, Common Lately needs a top-100 row in every selected
+        // country; Uncommon Lately is every other name known in every selected country.
+        // The two never overlap, and together they are exactly the names known in both.
+        long prefix = System.nanoTime();
+        String tag = Long.toString(prefix);
+        var commonInBoth = named(tag + "a", currentYear(), 50, currentYear(), 50);
+        var commonInOne = named(tag + "b", currentYear(), 50, 2020, 500);
+        var knownInBoth = named(tag + "c", currentYear(), 500, currentYear(), 500);
+        var knownInOne = named(tag + "d", currentYear(), 500);
+        // Both sexes in every country and year, so the names are read the same whichever
+        // sex is selected. named() writes one sex, so the other is written here.
+        record Use(GivenName name, Country country, int year, int rank) {}
+        for (var use : List.of(
+                new Use(commonInBoth, country1, currentYear(), 50),
+                new Use(commonInBoth, country2, currentYear(), 50),
+                new Use(commonInOne, country1, currentYear(), 50),
+                new Use(commonInOne, country2, 2020, 500),
+                new Use(knownInBoth, country1, currentYear(), 500),
+                new Use(knownInBoth, country2, currentYear(), 500),
+                new Use(knownInOne, country1, currentYear(), 500))) {
+            addNameStat(use.name(), use.country(), "Boy", use.year(), 100, use.rank());
+        }
+
+        var common = findAllByPopularity(tag, List.of(country1, country2), true);
+        var uncommon = findAllByPopularity(tag, List.of(country1, country2), false);
+        var knownInAll = givenNameRepository
+                .findByNameKnownInAllCountries(List.of(country1.getId(), country2.getId()), 2, PageRequest.of(0, 500))
+                .getContent().stream().map(GivenName::getName)
+                .filter(n -> n.startsWith("Pop" + tag)).toList();
+
+        assertThat(common).as("common=%s uncommon=%s knownInAll=%s", common, uncommon, knownInAll)
+                .containsExactly(commonInBoth.getName());
+        assertThat(uncommon).containsExactly(knownInBoth.getName());
+        assertThat(java.util.stream.Stream.concat(common.stream(), uncommon.stream()))
+                .doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf(knownInAll);
+    }
+
+    @Test
+    void withNoCountrySelectedPopularitySplitsEveryName() {
+        // No country selected: Common Lately is "top 100 somewhere in the last 5 years"
+        // and every other name is Uncommon Lately, statistics or not, so the two together
+        // are the whole set of names.
+        long prefix = System.nanoTime();
+        String tag = Long.toString(prefix);
+        var commonSomewhere = named(tag + "a", currentYear(), 50);
+        var commonLongAgo = named(tag + "b", currentYear() - 6, 10);
+        var knownUncommon = named(tag + "c", currentYear(), 900);
+
+        var common = findAllByPopularity(tag, List.of(), true);
+        var uncommon = findAllByPopularity(tag, List.of(), false);
+        var everyName = givenNameRepository.findAll().stream().map(GivenName::getName)
+                .filter(n -> n.startsWith("Pop" + tag)).toList();
+
+        assertThat(common).containsExactlyInAnyOrder(commonSomewhere.getName());
+        assertThat(uncommon).containsExactlyInAnyOrder(knownUncommon.getName(), commonLongAgo.getName());
+        assertThat(java.util.stream.Stream.concat(common.stream(), uncommon.stream()))
+                .doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf(everyName);
+        assertThat(uncommon.size() + common.size()).isEqualTo(everyName.size());
+    }
+
+    @Test
+    void popularityAndSexAreAppliedInOneQuery() {
+        // Sex and popularity together, with no country selected: commonGirl is the only
+        // Girl Common Lately and stays out of Uncommon Lately; the boy row of the same
+        // name is not enough to make it Common Lately on its own.
+        long prefix = System.nanoTime();
+        String tag = Long.toString(prefix);
+        var commonGirl = named(tag + "a", currentYear(), 50);
+        addNameStat(commonGirl, country1, "Boy", currentYear() - 1, 100, 500);
+        var knownGirl = named(tag + "g", currentYear(), 900);
+        var uncommonGirl = named(tag + "c", currentYear(), 900);
+
+        var girls = findAllByPopularity(tag, List.of(), Set.of("Girl"), true);
+        var girlsUncommon = findAllByPopularity(tag, List.of(), Set.of("Girl"), false);
+
+        assertThat(girls).as("girls=%s uncommon=%s", girls, girlsUncommon).containsExactly(commonGirl.getName());
+        assertThat(girlsUncommon).containsExactlyInAnyOrder(knownGirl.getName(), uncommonGirl.getName());
+    }
+
+    private int currentYear() {
+        return java.time.Year.now().getValue();
+    }
+
+    /**
+     * A new Given Name with one yearly statistics row in country1 for the given sex, plus
+     * one in country2 when {@code year2} is not null.
+     */
+    private GivenName named(String name, Integer year1, Integer rank1, Integer year2, Integer rank2) {
+        var givenName = newGivenName(name);
+        if (year1 != null) {
+            addNameStat(givenName, country1, "Girl", year1, 100, rank1);
+        }
+        if (year2 != null) {
+            addNameStat(givenName, country2, "Girl", year2, 100, rank2);
+        }
+        return givenName;
+    }
+
+    private GivenName named(String name, Integer year1, Integer rank1) {
+        return named(name, year1, rank1, null, null);
+    }
+
+    private GivenName newGivenName(long name) {
+        return newGivenName(Long.toString(name));
+    }
+
+    private GivenName newGivenName(String name) {
+        var givenName = new GivenName();
+        givenName.setName("Pop" + name);
+        givenName.setCreatedAt(OffsetDateTime.now());
+        return givenNameRepository.saveAndFlush(givenName);
+    }
+
+    private List<String> findAllByPopularity(String prefix, List<Country> countries, boolean common) {
+        return findAllByPopularity(prefix, countries, Set.of(), common);
+    }
+
+    /**
+     * Every name the popularity filter returns for the names this test created (the seed
+     * data holds names of its own), page by page, asserting each page but the last is full.
+     */
+    private List<String> findAllByPopularity(String prefix, List<Country> countries, Set<String> sexes,
+                                             boolean common) {
+        var page = givenNameService.findByPopularity(countries, sexes, Set.of(), common, currentYear(),
+                PageRequest.of(0, 10));
+        var all = new java.util.ArrayList<String>();
+        for (int p = 0; p < page.getTotalPages(); p++) {
+            var part = givenNameService.findByPopularity(countries, sexes, Set.of(), common, currentYear(),
+                    PageRequest.of(p, 10));
+            assertThat(part.getContent())
+                    .hasSize(p < page.getTotalPages() - 1 ? 10 : (int) (page.getTotalElements() - 10L * p));
+            all.addAll(part.getContent().stream().map(GivenName::getName).toList());
+        }
+        assertThat(all).doesNotHaveDuplicates();
+        return all.stream().filter(n -> n.startsWith("Pop" + prefix)).toList();
     }
 
     // --- Tests for isCommonLately ---

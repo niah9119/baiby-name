@@ -166,23 +166,34 @@ public class GivenNameService {
                                             Set<FamousBearer.Subcategory> subcategories,
                                             boolean common, int currentYear, Pageable pageable) {
         int minYear = lastFiveYearsStartYear(currentYear);
+        long rank = commonRank(common);
+        long categoryRank = subcategories.isEmpty() ? 0 : 1;
         double threshold = BrowseService.SHARE_THRESHOLD;
+        // The share of both sexes is the whole record, so with no sex selected every name
+        // with recorded births passes and the popularity filter alone decides.
+        java.util.Set<String> sexesForShare = sexes.isEmpty() ? Set.of("Boy", "Girl") : sexes;
 
         if (countries.isEmpty()) {
-            if (sexes.isEmpty()) {
-                // The Name Universe is split by Common Lately alone.
-                return common
-                        ? givenNameRepository.findCommonLatelyGloballyWithoutSex(List.of(), 0, minYear, pageable)
-                        : givenNameRepository.findUncommonLatelyGloballyWithoutSex(List.of(), 0, minYear, pageable);
-            }
+            // No country membership is required: every name is split by Common Lately.
             return givenNameRepository.findBySexSharePopularityAndSubcategories(
-                    sexes, threshold, common, minYear, subcategories, pageable);
+                    sexesForShare, threshold, rank, categoryRank, minYear, subcategories, pageable);
         }
 
         List<Long> countryIds = countryIds(countries);
-        int countryCount = countries.size();
+        int countryCount = countryIds.size();
+        // Common Lately needs a top-100 row in every selected country; Uncommon Lately is
+        // every other name known in every selected country, so both require all of them.
         return givenNameRepository.findBySexSharePopularityInCountriesAndSubcategories(
-                countryIds, sexes, threshold, common, true, minYear, subcategories, pageable);
+                countryIds, sexesForShare, threshold, rank, countryCount, categoryRank,
+                minYear, subcategories, pageable);
+    }
+
+    /**
+     * "Has at least one top-100 row lately" as a count threshold: 1 for Common Lately,
+     * 0 for Uncommon Lately. HQL will not compare EXISTS or a subselect with a parameter.
+     */
+    private static long commonRank(boolean common) {
+        return common ? 1 : 0;
     }
 
     /**
