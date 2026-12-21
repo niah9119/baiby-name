@@ -143,44 +143,46 @@ public class GivenNameService {
     }
 
     /**
-     * Find names that are Common Lately (rank &lt;= 100 in any of last 5 years) in all given countries.
-     *
-     * @param countries the list of countries to search across
-     * @param currentYear the reference year for "last 5 years" calculation
-     * @return list of names common lately in all specified countries
+     * Years counted by "lately": the current year and the four before it.
      */
-    public List<GivenName> findCommonLatelyInAllCountries(List<Country> countries, int currentYear) {
-        int minYear = currentYear - 4;  // last 5 years including current year
-        int countryCount = countries.size();
-        return givenNameRepository.findCommonLatelyInAllCountries(countries, minYear, countryCount);
+    static int lastFiveYearsStartYear(int currentYear) {
+        return currentYear - 4;
     }
 
     /**
-     * Count names that are Common Lately in all given countries.
+     * Popularity filter as a paginated query (#171), applied together with the sex-share
+     * rule and the category when they are set, so the page and its total describe the
+     * same set. See {@link com.baibyname.repository.GivenNameRepository} for the rule,
+     * including what happens with no country selected.
      *
-     * @param countries the list of countries to search across
-     * @param currentYear the reference year for "last 5 years" calculation
-     * @return count of names common lately in all specified countries
+     * @param countries     selected countries; empty means none selected
+     * @param sexes         selected sexes; empty means no sex filter
+     * @param subcategories famous-bearer subcategories; empty means no category filter
+     * @param common        true for "common lately", false for "uncommon lately"
+     * @param currentYear   the reference year for "last 5 years"
+     * @param pageable      pagination; the page is ordered by name
      */
-    public long countCommonLatelyInAllCountries(List<Country> countries, int currentYear) {
-        int minYear = currentYear - 4;  // last 5 years including current year
-        int countryCount = countries.size();
-        return givenNameRepository.countCommonLatelyInAllCountries(countries, minYear, countryCount);
-    }
+    public Page<GivenName> findByPopularity(List<Country> countries, Set<String> sexes,
+                                            Set<FamousBearer.Subcategory> subcategories,
+                                            boolean common, int currentYear, Pageable pageable) {
+        int minYear = lastFiveYearsStartYear(currentYear);
+        double threshold = BrowseService.SHARE_THRESHOLD;
 
-    /**
-     * Find names that are NOT Common Lately in any of the given countries.
-     * A name is "uncommon lately" if it is known in the country but doesn't appear
-     * in top 100 of any of the last 5 years.
-     *
-     * @param countries the list of countries to search across
-     * @param currentYear the reference year for "last 5 years" calculation
-     * @return list of names uncommon lately in all specified countries
-     */
-    public List<GivenName> findUncommonLatelyInCountries(List<Country> countries, int currentYear) {
-        int minYear = currentYear - 4;  // last 5 years including current year
+        if (countries.isEmpty()) {
+            if (sexes.isEmpty()) {
+                // The Name Universe is split by Common Lately alone.
+                return common
+                        ? givenNameRepository.findCommonLatelyGloballyWithoutSex(List.of(), 0, minYear, pageable)
+                        : givenNameRepository.findUncommonLatelyGloballyWithoutSex(List.of(), 0, minYear, pageable);
+            }
+            return givenNameRepository.findBySexSharePopularityAndSubcategories(
+                    sexes, threshold, common, minYear, subcategories, pageable);
+        }
+
+        List<Long> countryIds = countryIds(countries);
         int countryCount = countries.size();
-        return nameStatRepository.findUncommonLatelyInCountries(countries, minYear, countryCount);
+        return givenNameRepository.findBySexSharePopularityInCountriesAndSubcategories(
+                countryIds, sexes, threshold, common, true, minYear, subcategories, pageable);
     }
 
     /**

@@ -70,6 +70,13 @@ A Given Name ranked in the top 100 in the selected country in any of the last 5 
 **Uncommon Lately**:
 A known Given Name that is not Common Lately in the selected country.
 
+**Popularity filter, applied** (decided in #171):
+The filter is evaluated in the database query together with the other filters, so the page and its total describe the same set.
+- With countries selected: a name is **Common Lately** when it has a top-100 rank in any of the last 5 years in *every* selected country. **Uncommon Lately** means known in every selected country (recorded births in each, like Country Selection) and not Common Lately.
+- With no country selected: "in the selected country" has no referent, so it reads over the Name Universe: a name is **Common Lately** when it has a top-100 rank in any of the last 5 years in *at least one* country; every other Given Name (including names with no statistics at all) is **Uncommon Lately**.
+- Common Lately does not itself require Known In, so that the two filters, for the same other filters, never overlap and together cover exactly the Name Universe.
+- Combined with the Sex or category filters, all conditions are in the one query.
+
 ## Canonical CSV Contract
 
 **Sex Vocabulary**:

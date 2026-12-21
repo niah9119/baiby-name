@@ -251,6 +251,53 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             @Param("threshold") double threshold,
             Pageable pageable);
 
+    /**
+     * Same as {@link #findBySexSharePopularityInCountriesAndSubcategories}, with no country
+     * selected: the name must only be Common Lately somewhere (true) or Uncommon Lately
+     * everywhere (false); no country membership is required either way.
+     */
+    @Query(value = """
+        SELECT gn FROM GivenName gn
+        WHERE :common = EXISTS (
+            SELECT 1 FROM NameStat cl
+            WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100)
+        AND gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE :common = EXISTS (
+            SELECT 1 FROM NameStat cl
+            WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100)
+        AND gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        """)
+    Page<GivenName> findBySexSharePopularityAndSubcategories(
+            @Param("sexes") java.util.Set<String> sexes,
+            @Param("threshold") double threshold,
+            @Param("common") boolean common,
+            @Param("minYear") int minYear,
+            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
+            Pageable pageable);
+
     @Query(value = """
         SELECT gn FROM GivenName gn
         WHERE gn.id IN (
@@ -264,7 +311,6 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             JOIN nfb.famousBearer fb
             WHERE fb.subcategory IN :subcategories
         )
-        ORDER BY gn.name ASC
         """, countQuery = """
         SELECT COUNT(gn) FROM GivenName gn
         WHERE gn.id IN (
@@ -323,42 +369,149 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             Pageable pageable);
 
     /**
-     * Find names that are Common Lately (rank <= 100 in any of last 5 years) in all given countries.
+     * Popularity filter, applied in the query together with the other filters (#171).
+     * Filtering one page of names afterwards gave short or empty pages and a total
+     * that counted a different set (#151 kind).
+     *
+     * <p>A name is Common Lately (rank &lt;= 100 in any of the last 5 years) when it has
+     * such a row in <em>every</em> selected country; otherwise it is Uncommon Lately.
+     * With no countries selected it must have such a row somewhere -- then the name is
+     * Common Lately, and the rest of the Name Universe is Uncommon Lately.
+     *
+     * <p>"Known in the selected countries" for Uncommon Lately means recorded births in
+     * every selected country (name_sex_total, the same source as the country filter).
+     * Common Lately does not require it: Common Lately and Uncommon Lately together are
+     * then exactly the Name Universe, and names with no recorded births are the
+     * Uncommon Lately half of it.
+     *
+     * <p>{@code known} below is the "known in the selected countries" half of the rule.
+     * The {@code WithoutSex} variants answer the same question with no sex filter: a name
+     * is kept when it is known in every selected country (or, with no countries, simply
+     * exists) and is or is not Common Lately.
      */
-    @Query("""
+    @Query(value = """
         SELECT gn FROM GivenName gn
         WHERE gn.id IN (
-            SELECT ns.givenName.id FROM NameStat ns
-            WHERE ns.country IN :countries
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+        )
+        OR EXISTS (
+            SELECT 1 FROM NameStat ns
+            WHERE ns.givenName = gn
             AND ns.year >= :minYear
             AND ns.rank <= 100
-            GROUP BY ns.givenName.id
-            HAVING COUNT(DISTINCT ns.country) = :countryCount
         )
-        """)
-    List<GivenName> findCommonLatelyInAllCountries(
-            @Param("countries") List<Country> countries,
-            @Param("minYear") int minYear,
-            @Param("countryCount") int countryCount);
-
-    /**
-     * Count names that are Common Lately in all given countries.
-     */
-    @Query("""
+        """, countQuery = """
         SELECT COUNT(gn) FROM GivenName gn
         WHERE gn.id IN (
-            SELECT ns.givenName.id FROM NameStat ns
-            WHERE ns.country IN :countries
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+        )
+        OR EXISTS (
+            SELECT 1 FROM NameStat ns
+            WHERE ns.givenName = gn
             AND ns.year >= :minYear
             AND ns.rank <= 100
-            GROUP BY ns.givenName.id
-            HAVING COUNT(DISTINCT ns.country) = :countryCount
         )
         """)
-    long countCommonLatelyInAllCountries(
-            @Param("countries") List<Country> countries,
+    Page<GivenName> findCommonLatelyGloballyWithoutSex(
+            @Param("countryIds") List<Long> countryIds,
+            @Param("countryCount") int countryCount,
             @Param("minYear") int minYear,
-            @Param("countryCount") int countryCount);
+            Pageable pageable);
+
+    @Query(value = """
+        SELECT gn FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM NameStat ns
+            WHERE ns.givenName = gn
+            AND ns.year >= :minYear
+            AND ns.rank <= 100
+        )
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM NameStat ns
+            WHERE ns.givenName = gn
+            AND ns.year >= :minYear
+            AND ns.rank <= 100
+        )
+        """)
+    Page<GivenName> findUncommonLatelyGloballyWithoutSex(
+            @Param("countryIds") List<Long> countryIds,
+            @Param("countryCount") int countryCount,
+            @Param("minYear") int minYear,
+            Pageable pageable);
+
+    /**
+     * Popularity filter combined with the sex-share rule (#171). Every condition is in
+     * one query, so the page and its total describe the same set and each page is full.
+     */
+    @Query(value = """
+        SELECT gn FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND (:known = EXISTS (
+                SELECT 1 FROM NameStat cl
+                WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100)
+             OR EXISTS (
+                SELECT 1 FROM NameStat cl
+                WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100))
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories)
+        ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND (:known = EXISTS (
+                SELECT 1 FROM NameStat cl
+                WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100)
+             OR EXISTS (
+                SELECT 1 FROM NameStat cl
+                WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100))
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories)
+        """)
+    Page<GivenName> findBySexSharePopularityInCountriesAndSubcategories(
+            @Param("countryIds") List<Long> countryIds,
+            @Param("sexes") java.util.Set<String> sexes,
+            @Param("threshold") double threshold,
+            @Param("common") boolean common,
+            @Param("known") boolean known,
+            @Param("minYear") int minYear,
+            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
+            Pageable pageable);
 
     /**
      * Find all distinct sex values in the database.

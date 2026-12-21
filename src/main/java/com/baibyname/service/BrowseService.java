@@ -134,7 +134,41 @@ public class BrowseService {
         FilterState state = filterStateService.getState();
         List<Country> countries = resolveCountries(state.getCountries());
 
-        // Get base query results - handle sex filter differently based on country selection
+        // Every active filter -- sex, countries, category, popularity -- is applied in the
+        // query, so the page and its total describe the same set and each page is full (#171).
+        String popularityFilter = state.getPopularityFilter();
+        boolean common = "common_lately".equals(popularityFilter);
+        boolean uncommon = "uncommon_lately".equals(popularityFilter);
+
+        Page<GivenName> result;
+        if (common || uncommon) {
+            result = givenNameService.findByPopularity(
+                    countries, state.getSexes(), state.getSubcategories(), common,
+                    Year.now().getValue(), pageable);
+        } else {
+            result = findCandidatesWithoutPopularity(state, countries, pageable);
+        }
+
+        // Eagerly initialize nameStats for template rendering
+        if (!result.isEmpty()) {
+            List<GivenName> content = result.getContent();
+            List<Long> ids = content.stream().map(GivenName::getId).toList();
+            List<com.baibyname.domain.NameStat> stats = givenNameRepository.findNameStatsByGivenNameIds(ids);
+            // Group stats by givenName
+            java.util.Map<Long, Set<com.baibyname.domain.NameStat>> statsByGivenName = stats.stream()
+                    .collect(java.util.stream.Collectors.groupingBy(ns -> ns.getGivenName().getId(), java.util.stream.Collectors.toSet()));
+            content.forEach(gn -> gn.setNameStats(statsByGivenName.getOrDefault(gn.getId(), java.util.Set.of())));
+        }
+
+        return result;
+    }
+
+    /**
+     * Candidates with every active filter except the popularity filter, which
+     * {@link #getCandidates} applies through {@link GivenNameService#findByPopularity}.
+     */
+    private Page<GivenName> findCandidatesWithoutPopularity(FilterState state, List<Country> countries,
+            Pageable pageable) {
         Page<GivenName> result;
 
         if (countries.isEmpty()) {
@@ -167,25 +201,6 @@ public class BrowseService {
             }
         }
 
-        // Eagerly initialize nameStats for template rendering
-        if (!result.isEmpty()) {
-            List<GivenName> content = result.getContent();
-            List<Long> ids = content.stream().map(GivenName::getId).toList();
-            List<com.baibyname.domain.NameStat> stats = givenNameRepository.findNameStatsByGivenNameIds(ids);
-            // Group stats by givenName
-            java.util.Map<Long, Set<com.baibyname.domain.NameStat>> statsByGivenName = stats.stream()
-                    .collect(java.util.stream.Collectors.groupingBy(ns -> ns.getGivenName().getId(), java.util.stream.Collectors.toSet()));
-            content.forEach(gn -> gn.setNameStats(statsByGivenName.getOrDefault(gn.getId(), java.util.Set.of())));
-        }
-
-        // Apply popularity filter - push into query for correctness
-        String popularityFilter = state.getPopularityFilter();
-        if ("common_lately".equals(popularityFilter)) {
-            result = applyPopularityFilter(result, countries, true);
-        } else if ("uncommon_lately".equals(popularityFilter)) {
-            result = applyPopularityFilter(result, countries, false);
-        }
-
         return result;
     }
 
@@ -205,42 +220,6 @@ public class BrowseService {
         // every row in given_name (120,909) and filtered in memory, which also touched a
         // lazy collection outside a session -- see #151.
         return givenNameRepository.findByFamousBearerSubcategories(subcategories, pageable);
-    }
-
-    /**
-     * Apply popularity filter by pushing it into the query.
-     *
-     * @param page current page of names
-     * @param countries list of countries (for intersection semantics)
-     * @param common true for "common_lately", false for "uncommon_lately"
-     * @return page with popularity filter applied
-     */
-    private Page<GivenName> applyPopularityFilter(Page<GivenName> page, List<Country> countries, boolean common) {
-        int currentYear = Year.now().getValue();
-        int minYear = currentYear - 4;  // last 5 years including current year
-        int countryCount = countries.size();
-
-        if (common) {
-            // For common lately, we need to get names that are both in our current result
-            // AND common lately in all countries
-            long totalCount = givenNameService.countCommonLatelyInAllCountries(countries, currentYear);
-            Set<Long> commonIds = givenNameService.findCommonLatelyInAllCountries(countries, currentYear)
-                    .stream().map(GivenName::getId).collect(java.util.stream.Collectors.toSet());
-            List<GivenName> filteredContent = page.getContent().stream()
-                    .filter(gn -> commonIds.contains(gn.getId()))
-                    .toList();
-            return new PageImpl<>(filteredContent, page.getPageable(), totalCount);
-        } else {
-            // For uncommon lately
-            long totalKnown = givenNameService.countByNameKnownInAllCountries(countries);
-            long totalCount = totalKnown - givenNameService.countCommonLatelyInAllCountries(countries, currentYear);
-            Set<Long> uncommonIds = givenNameService.findUncommonLatelyInCountries(countries, currentYear)
-                    .stream().map(GivenName::getId).collect(java.util.stream.Collectors.toSet());
-            List<GivenName> filteredContent = page.getContent().stream()
-                    .filter(gn -> uncommonIds.contains(gn.getId()))
-                    .toList();
-            return new PageImpl<>(filteredContent, page.getPageable(), totalCount);
-        }
     }
 
     /**
