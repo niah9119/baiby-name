@@ -291,7 +291,7 @@ public class BrowseController {
                 com.baibyname.domain.FamousBearer.Subcategory.MOVIE_STAR,
                 com.baibyname.domain.FamousBearer.Subcategory.SPORTS_STAR
         ));
-        model.addAttribute("page", browseService.getCandidatesForPageWithMembership(pageable));
+        model.addAttribute("page", candidatesWithMembershipPage);
         return "browse :: browse-content";
     }
 
@@ -329,7 +329,8 @@ public class BrowseController {
      */
     private void populateBrowseModel(Model model, int page, int pageSize) {
         Pageable pageable = PageRequest.of(page, pageSize);
-        model.addAttribute("candidates", browseService.getCandidatesForPageWithMembership(pageable));
+        var candidates = browseService.getCandidatesForPageWithMembership(pageable);
+        model.addAttribute("candidates", candidates);
         model.addAttribute("filterState", filterStateService.getState());
         model.addAttribute("shortlistNameIds", shortlistService.getShortlistNameIds());
         // These attributes are needed for filter button rendering
@@ -340,6 +341,6 @@ public class BrowseController {
                 com.baibyname.domain.FamousBearer.Subcategory.MOVIE_STAR,
                 com.baibyname.domain.FamousBearer.Subcategory.SPORTS_STAR
         ));
-        model.addAttribute("page", browseService.getCandidatesForPageWithMembership(pageable));
+        model.addAttribute("page", candidates);
     }
 }

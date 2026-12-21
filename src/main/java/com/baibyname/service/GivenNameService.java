@@ -56,7 +56,21 @@ public class GivenNameService {
      */
     public Page<GivenName> findByNameKnownInAllCountries(List<Country> countries, Pageable pageable) {
         int countryCount = countries.size();
-        return givenNameRepository.findByNameKnownInAllCountries(countries, countryCount, pageable);
+        return givenNameRepository.findByNameKnownInAllCountries(countryIds(countries), countryCount, pageable);
+    }
+
+    /**
+     * Names known in all given countries that have a famous bearer in one of the subcategories.
+     *
+     * @param countries     the countries the name must be known in; must not be empty
+     * @param subcategories famous-bearer subcategories; must not be empty
+     * @param pageable      pagination; the page is ordered by name and its total counts the same set
+     */
+    public Page<GivenName> findByNameKnownInAllCountries(List<Country> countries,
+                                                         Set<FamousBearer.Subcategory> subcategories,
+                                                         Pageable pageable) {
+        return givenNameRepository.findByNameKnownInAllCountriesAndSubcategories(
+                countryIds(countries), countries.size(), subcategories, pageable);
     }
 
     /**
@@ -67,7 +81,7 @@ public class GivenNameService {
      */
     public long countByNameKnownInAllCountries(List<Country> countries) {
         int countryCount = countries.size();
-        return givenNameRepository.countByNameKnownInAllCountries(countries, countryCount);
+        return givenNameRepository.countByNameKnownInAllCountries(countryIds(countries), countryCount);
     }
 
     /**
@@ -97,33 +111,35 @@ public class GivenNameService {
     }
 
     /**
-     * Find names by sex with share threshold filtering.
+     * Names the sex filter keeps: the selected sexes make up at least
+     * {@link BrowseService#SHARE_THRESHOLD}% of the name's recorded births, in the
+     * selected countries taken together, or in all countries when none is selected.
+     * When subcategories are given, the name must also have a famous bearer in one of them.
+     * The page's total counts the same set.
      *
-     * A name appears under a sex when that sex accounts for at least 10% of the name's
-     * total recorded usage in each selected country.
-     *
-     * @param countries the list of countries to search across
-     * @param sex       the sex to filter by (Boy or Girl)
-     * @param pageable  pagination parameters
-     * @return page of names where the specified sex has >= 10% share in all countries
+     * @param countries     countries to count births in; empty means all countries
+     * @param sexes         selected sexes (Boy, Girl); must not be empty
+     * @param subcategories famous-bearer subcategories; empty means no such filter
+     * @param pageable      pagination; the page is ordered by name
      */
-    public Page<GivenName> findBySexShareInAllCountries(List<Country> countries, String sex, Pageable pageable) {
-        int countryCount = countries.size();
-        return givenNameRepository.findBySexShareInAllCountries(countries, sex, countryCount, BrowseService.SHARE_THRESHOLD, pageable);
+    public Page<GivenName> findBySexShare(List<Country> countries, Set<String> sexes,
+                                          Set<FamousBearer.Subcategory> subcategories,
+                                          Pageable pageable) {
+        double threshold = BrowseService.SHARE_THRESHOLD;
+        if (countries.isEmpty()) {
+            return subcategories.isEmpty()
+                    ? givenNameRepository.findBySexShare(sexes, threshold, pageable)
+                    : givenNameRepository.findBySexShareAndSubcategories(sexes, threshold, subcategories, pageable);
+        }
+        List<Long> countryIds = countryIds(countries);
+        return subcategories.isEmpty()
+                ? givenNameRepository.findBySexShareInCountries(countryIds, sexes, threshold, pageable)
+                : givenNameRepository.findBySexShareInCountriesAndSubcategories(
+                        countryIds, sexes, threshold, subcategories, pageable);
     }
 
-    /**
-     * Find names by sex with share threshold filtering across all countries (global).
-     *
-     * A name appears under a sex when that sex accounts for at least 10% of the name's
-     * total recorded usage globally.
-     *
-     * @param sex      the sex to filter by (Boy or Girl)
-     * @param pageable pagination parameters
-     * @return page of names where the specified sex has >= 10% share globally
-     */
-    public Page<GivenName> findBySexShareGlobally(String sex, Pageable pageable) {
-        return givenNameRepository.findBySexShareGlobally(sex, BrowseService.SHARE_THRESHOLD, pageable);
+    private static List<Long> countryIds(List<Country> countries) {
+        return countries.stream().map(Country::getId).toList();
     }
 
     /**
@@ -150,128 +166,6 @@ public class GivenNameService {
         int minYear = currentYear - 4;  // last 5 years including current year
         int countryCount = countries.size();
         return givenNameRepository.countCommonLatelyInAllCountries(countries, minYear, countryCount);
-    }
-
-    /**
-     * Count names by sex with share threshold filtering across all countries (global).
-     *
-     * @param sex the sex to filter by (Boy or Girl)
-     * @return count of names where the specified sex has >= 10% share globally
-     */
-    public long countBySexShareGlobally(String sex) {
-        return givenNameRepository.countBySexShareGlobally(sex, BrowseService.SHARE_THRESHOLD);
-    }
-
-    /**
-     * Count names by sex with share threshold filtering across all countries (global).
-     *
-     * This method takes a collection of sexes and returns the count of DISTINCT names
-     * to avoid double-counting names that qualify for multiple sexes (unisex names).
-     *
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @return count of distinct names where at least one selected sex has >= 10% share globally
-     */
-    public long countBySexShareGlobally(java.util.Set<String> sexes) {
-        return givenNameRepository.countBySexShareGlobally(sexes, BrowseService.SHARE_THRESHOLD);
-    }
-
-    /**
-     * Count names with famous bearers in the given subcategories AND matching the sex share threshold
-     * globally (across all countries).
-     *
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @param subcategories set of subcategories to match
-     * @return count of distinct names where at least one selected sex has >= 10% share
-     *         globally AND the name has a famous bearer in one of the subcategories
-     */
-    public long countByNameWithSubcategoryAndSexShareGlobally(
-            java.util.Set<String> sexes,
-            java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories) {
-        return givenNameRepository.countByFamousBearerSubcategoriesAndSexShareGlobally(
-                sexes, BrowseService.SHARE_THRESHOLD, subcategories);
-    }
-
-    /**
-     * Find names with famous bearers in the given subcategories AND matching the sex share threshold
-     * globally (across all countries), with pagination.
-     *
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @param subcategories set of subcategories to match
-     * @param pageable pagination parameters
-     * @return page of names where at least one selected sex has >= 10% share
-     *         globally AND the name has a famous bearer in one of the subcategories
-     */
-    public Page<GivenName> findByNameWithSubcategoryAndSexShareGlobally(
-            java.util.Set<String> sexes,
-            java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
-            Pageable pageable) {
-        return givenNameRepository.findByNameWithSubcategoryAndSexShareGlobally(
-                sexes, BrowseService.SHARE_THRESHOLD, subcategories, pageable);
-    }
-
-    /**
-     * Count names by sex with share threshold filtering in all given countries.
-     *
-     * @param countries the list of countries to search across
-     * @param sex the sex to filter by (Boy or Girl)
-     * @return count of names where the specified sex has >= 10% share in all countries
-     */
-    public long countBySexShareInAllCountries(List<Country> countries, String sex) {
-        int countryCount = countries.size();
-        return givenNameRepository.countBySexShareInAllCountries(countries, sex, countryCount, BrowseService.SHARE_THRESHOLD);
-    }
-
-    /**
-     * Count names by sex with share threshold filtering in all given countries.
-     *
-     * This method takes a collection of sexes and returns the count of DISTINCT names
-     * to avoid double-counting names that qualify for multiple sexes (unisex names).
-     *
-     * @param countries the list of countries to search across
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @return count of distinct names where at least one selected sex has >= 10% share in all countries
-     */
-    public long countBySexShareInAllCountries(List<Country> countries, java.util.Set<String> sexes) {
-        int countryCount = countries.size();
-        return givenNameRepository.countBySexShareInAllCountries(countries, sexes, countryCount, BrowseService.SHARE_THRESHOLD);
-    }
-
-    /**
-     * Count names with famous bearers in the given subcategories AND matching the sex share threshold
-     * in all given countries.
-     *
-     * @param countries the list of countries to search across
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @param subcategories set of subcategories to match
-     * @return count of distinct names where at least one selected sex has >= 10% share
-     *         in all countries AND the name has a famous bearer in one of the subcategories
-     */
-    public long countByNameWithSubcategoryAndSexShareInAllCountries(
-            List<Country> countries, java.util.Set<String> sexes,
-            java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories) {
-        int countryCount = countries.size();
-        return givenNameRepository.countByFamousBearerSubcategoriesAndSexShareInAllCountries(
-                countries, sexes, countryCount, BrowseService.SHARE_THRESHOLD, subcategories);
-    }
-
-    /**
-     * Find names with famous bearers in the given subcategories AND matching the sex share threshold
-     * in all given countries, with pagination.
-     *
-     * @param countries the list of countries to search across
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @param subcategories set of subcategories to match
-     * @param pageable pagination parameters
-     * @return page of names where at least one selected sex has >= 10% share
-     *         in all countries AND the name has a famous bearer in one of the subcategories
-     */
-    public Page<GivenName> findByNameWithSubcategoryAndSexShareInAllCountries(
-            List<Country> countries, java.util.Set<String> sexes,
-            java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
-            Pageable pageable) {
-        int countryCount = countries.size();
-        return givenNameRepository.findByNameWithSubcategoryAndSexShareInAllCountries(
-                countries, sexes, countryCount, BrowseService.SHARE_THRESHOLD, subcategories, pageable);
     }
 
     /**

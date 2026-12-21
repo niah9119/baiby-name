@@ -59,6 +59,9 @@ class GivenNameServiceTest {
     private com.baibyname.repository.NameStyleRepository nameStyleRepository;
 
     @Autowired
+    private com.baibyname.repository.FamousBearerRepository famousBearerRepository;
+
+    @Autowired
     private com.baibyname.repository.NameDescriptionRepository nameDescriptionRepository;
 
     private Country country1;
@@ -372,6 +375,12 @@ class GivenNameServiceTest {
         addNameStat(name, country2, "Boy", 2023, 50, 30);
 
         return name;
+    }
+
+    /** Total of the sex-filter page, which is the count the browse page shows. */
+    private long countBySexShare(List<Country> countries, Set<String> sexes) {
+        return givenNameService.findBySexShare(countries, sexes, Set.of(), PageRequest.of(0, 1))
+                .getTotalElements();
     }
 
     private void addNameStat(GivenName givenName, Country country, String sex, int year, int count, int rank) {
@@ -827,16 +836,16 @@ class GivenNameServiceTest {
         addNameStat(kimName, country2, "Girl", 2023, 4000, 25);
 
         // Act: Find Boy names in all countries with 10% threshold
-        var boyResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1, country2), "Boy", PageRequest.of(0, 10));
+        var boyResult = givenNameService.findBySexShare(
+                List.of(country1, country2), Set.of("Boy"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Kim should appear because 20% >= 10%
         assertThat(boyResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
                 .contains(kimName.getName());
 
         // Act: Find Girl names in all countries with 10% threshold
-        var girlResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1, country2), "Girl", PageRequest.of(0, 10));
+        var girlResult = givenNameService.findBySexShare(
+                List.of(country1, country2), Set.of("Girl"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Kim should also appear because 80% >= 10%
         assertThat(girlResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -858,16 +867,16 @@ class GivenNameServiceTest {
         addNameStat(walterName, country1, "Girl", 2023, 3632, 150);
 
         // Act: Find Boy names in all countries with 10% threshold
-        var boyResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Boy", PageRequest.of(0, 10));
+        var boyResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Boy"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Walter should appear because 99.4% >= 10%
         assertThat(boyResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
                 .contains(walterName.getName());
 
         // Act: Find Girl names in all countries with 10% threshold
-        var girlResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Girl", PageRequest.of(0, 10));
+        var girlResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Girl"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Walter should NOT appear because 0.6% < 10%
         assertThat(girlResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -889,16 +898,16 @@ class GivenNameServiceTest {
         addNameStat(aliceName, country1, "Girl", 2023, 655446, 2);
 
         // Act: Find Boy names in all countries with 10% threshold
-        var boyResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Boy", PageRequest.of(0, 10));
+        var boyResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Boy"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Alice should NOT appear because 0.3% < 10%
         assertThat(boyResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
                 .doesNotContain(aliceName.getName());
 
         // Act: Find Girl names in all countries with 10% threshold
-        var girlResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Girl", PageRequest.of(0, 10));
+        var girlResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Girl"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Alice should appear because 99.7% >= 10%
         assertThat(girlResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -922,16 +931,16 @@ class GivenNameServiceTest {
         // (We don't add any Girl stats for Folke)
 
         // Act: Find Boy names in all countries with 10% threshold
-        var boyResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Boy", PageRequest.of(0, 10));
+        var boyResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Boy"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Folke should appear because 100% >= 10%
         assertThat(boyResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
                 .contains(folkeName.getName());
 
         // Act: Find Girl names in all countries with 10% threshold
-        var girlResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Girl", PageRequest.of(0, 10));
+        var girlResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Girl"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Folke should NOT appear because 0% < 10%
         assertThat(girlResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -960,7 +969,7 @@ class GivenNameServiceTest {
         addNameStat(boyOnlyName, country1, "Boy", 2023, 5000, 20);
 
         // Act: Find Boy names globally with 10% threshold
-        var boyResult = givenNameService.findBySexShareGlobally("Boy", PageRequest.of(0, 10));
+        var boyResult = givenNameService.findBySexShare(List.of(), Set.of("Boy"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Both names should appear (20% and 100% >= 10%)
         assertThat(boyResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -969,7 +978,7 @@ class GivenNameServiceTest {
                 .contains(boyOnlyName.getName());
 
         // Act: Find Girl names globally with 10% threshold
-        var girlResult = givenNameService.findBySexShareGlobally("Girl", PageRequest.of(0, 10));
+        var girlResult = givenNameService.findBySexShare(List.of(), Set.of("Girl"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Only unisexName should appear (80% >= 10%)
         assertThat(girlResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -991,7 +1000,7 @@ class GivenNameServiceTest {
         addNameStat(boyOnlyName, country1, "Boy", 2023, 100, 50);
 
         // Act
-        var count = givenNameService.countBySexShareGlobally("Boy");
+        var count = countBySexShare(List.of(), Set.of("Boy"));
 
         // Assert
         assertThat(count).isEqualTo(1);
@@ -1011,7 +1020,7 @@ class GivenNameServiceTest {
         addNameStat(unisexName, country1, "Girl", 2023, 40000, 10);
 
         // Act: Count names with both Boy and Girl (should count unisex name only once)
-        var count = givenNameService.countBySexShareGlobally(Set.of("Boy", "Girl"));
+        var count = countBySexShare(List.of(), Set.of("Boy", "Girl"));
 
         // Assert: The unisex name should be counted exactly once, not twice
         assertThat(count).isEqualTo(1);
@@ -1046,7 +1055,7 @@ class GivenNameServiceTest {
         addNameStat(girlOnlyName, country1, "Girl", 2023, 100, 40);
 
         // Act: Count names with both Boy and Girl
-        var count = givenNameService.countBySexShareGlobally(Set.of("Boy", "Girl"));
+        var count = countBySexShare(List.of(), Set.of("Boy", "Girl"));
 
         // Assert: unisexName + boyOnlyName + girlOnlyName = 3, not 4 (unisex should not be double-counted)
         assertThat(count).isEqualTo(3);
@@ -1064,7 +1073,8 @@ class GivenNameServiceTest {
         addNameStat(name, country2, "Boy", 2023, 50, 30);
 
         // Act
-        var count = givenNameService.countBySexShareInAllCountries(List.of(country1, country2), "Boy");
+        var count = countBySexShare(
+                List.of(country1, country2), Set.of("Boy"));
 
         // Assert
         assertThat(count).isEqualTo(1);
@@ -1087,7 +1097,7 @@ class GivenNameServiceTest {
         addNameStat(unisexName, country2, "Girl", 2023, 150, 20);
 
         // Act: Count with both sexes (should count unisex name only once)
-        var count = givenNameService.countBySexShareInAllCountries(
+        var count = countBySexShare(
                 List.of(country1, country2), Set.of("Boy", "Girl"));
 
         // Assert: The unisex name should be counted exactly once
@@ -1174,10 +1184,10 @@ class GivenNameServiceTest {
         addNameStat(thresholdName, country1, "Girl", 2023, 9000, 10);
 
         // Act: Both Boy and Girl should use the same 10% threshold
-        var boyResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Boy", PageRequest.of(0, 10));
-        var girlResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Girl", PageRequest.of(0, 10));
+        var boyResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Boy"), Set.of(), PageRequest.of(0, 10));
+        var girlResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Girl"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: The name should appear under both Boy and Girl filters
         // because Boy has 10% (exactly at threshold) and Girl has 90%
@@ -1205,10 +1215,10 @@ class GivenNameServiceTest {
         addNameStat(belowThresholdName, country1, "Girl", 2023, 9500, 10);
 
         // Act: Boy should NOT appear (5% < 10% threshold), Girl should appear (95% >= 10%)
-        var boyResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Boy", PageRequest.of(0, 10));
-        var girlResult = givenNameService.findBySexShareInAllCountries(
-                List.of(country1), "Girl", PageRequest.of(0, 10));
+        var boyResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Boy"), Set.of(), PageRequest.of(0, 10));
+        var girlResult = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Girl"), Set.of(), PageRequest.of(0, 10));
 
         // Assert: Only Girl should include this name
         assertThat(boyResult.getContent().stream().map(GivenName::getName).collect(Collectors.toList()))
@@ -1232,7 +1242,7 @@ class GivenNameServiceTest {
         addNameStat(nameWithBoyOnly, country1, "Girl", 2023, 800, 60);  // 8% < 10%
 
         // Act: Count names where Boy OR Girl has >= 10% share
-        var countBoth = givenNameService.countBySexShareInAllCountries(
+        var countBoth = countBySexShare(
                 List.of(country1), Set.of("Boy", "Girl"));
 
         // Assert: Should be 1 (Boy meets threshold)
@@ -1254,7 +1264,7 @@ class GivenNameServiceTest {
         addNameStat(nameWithGirlOnly, country1, "Girl", 2023, 1500, 10);  // 15% >= 10%
 
         // Act: Count names where Boy OR Girl has >= 10% share
-        var countBoth = givenNameService.countBySexShareInAllCountries(
+        var countBoth = countBySexShare(
                 List.of(country1), Set.of("Boy", "Girl"));
 
         // Assert: Should be 1 (Girl meets threshold)
@@ -1275,7 +1285,7 @@ class GivenNameServiceTest {
         addNameStat(unisexName, country1, "Girl", 2023, 8500, 10);  // 85% >= 10%
 
         // Act: Count with both Boy and Girl
-        var countBoth = givenNameService.countBySexShareInAllCountries(
+        var countBoth = countBySexShare(
                 List.of(country1), Set.of("Boy", "Girl"));
 
         // Assert: Should be 1 (unisex name, counted once)
@@ -1322,7 +1332,7 @@ class GivenNameServiceTest {
         addNameStat(name, country2, "Girl", 2023, 9200, 10);
 
         // Act: Count names where Boy OR Girl has >= 10% share
-        var countBoth = givenNameService.countBySexShareInAllCountries(
+        var countBoth = countBySexShare(
                 List.of(country1, country2), Set.of("Boy", "Girl"));
 
         // Assert: Should be 1 (Girl meets threshold at 92%)
@@ -1335,4 +1345,89 @@ class GivenNameServiceTest {
     // The tests below verify the coupling works correctly within the two-sex vocabulary.
     // The query was designed to handle a third sex correctly (using EXISTS with GROUP BY name,sex),
     // so the bug would only manifest if the constraint were removed and a third sex added.
+
+    // --- Sex filter reads totals kept by triggers on name_stat (V11) ---
+
+    @Test
+    void sexFilterFollowsUpdatesAndDeletesOfNameStats() {
+        var name = new GivenName();
+        name.setName("Shifting" + System.nanoTime());
+        name.setCreatedAt(OffsetDateTime.now());
+        givenNameRepository.save(name);
+
+        var boyStat = new NameStat();
+        boyStat.setGivenName(name);
+        boyStat.setCountry(country1);
+        boyStat.setSex("Boy");
+        boyStat.setYear(2023);
+        boyStat.setCount(50);
+        boyStat.setRank(90);
+        boyStat.setCreatedAt(OffsetDateTime.now());
+        nameStatRepository.save(boyStat);
+        addNameStat(name, country1, "Girl", 2023, 950, 10);
+
+        // Boy 50 of 1000 = 5%: below the threshold
+        assertThat(boyNames()).doesNotContain(name.getName());
+
+        // Boy 500 of 1450 = 34%. The change is not flushed yet: the query must still see it.
+        boyStat.setCount(500);
+        assertThat(boyNames()).contains(name.getName());
+
+        // No Boy births left at all
+        nameStatRepository.delete(boyStat);
+        assertThat(boyNames()).doesNotContain(name.getName());
+    }
+
+    @Test
+    void bothSexesSelectedReturnsOnePageOfDistinctNames() {
+        for (String[] spec : new String[][] {{"Boy", "Girl"}, {"Boy"}, {"Girl"}}) {
+            var name = new GivenName();
+            name.setName("Paged" + System.nanoTime());
+            name.setCreatedAt(OffsetDateTime.now());
+            givenNameRepository.save(name);
+            for (String sex : spec) {
+                addNameStat(name, country1, sex, 2023, 100, 10);
+            }
+        }
+
+        var page = givenNameService.findBySexShare(
+                List.of(country1), Set.of("Boy", "Girl"), Set.of(), PageRequest.of(0, 2));
+
+        assertThat(page.getContent()).hasSize(2).doesNotHaveDuplicates();
+        assertThat(page.getTotalElements()).isGreaterThanOrEqualTo(3);
+    }
+
+    @Test
+    void countryAndCategoryFilterFindsNamesBeyondTheFirstPage() {
+        // Twelve names known in country1; only the alphabetically last has a royal bearer.
+        // Filtering one page of country names afterwards would show none of them.
+        String prefix = "Royal" + System.nanoTime();
+        GivenName royalName = null;
+        for (int i = 0; i < 12; i++) {
+            var name = new GivenName();
+            name.setName(prefix + (char) ('a' + i));
+            name.setCreatedAt(OffsetDateTime.now());
+            givenNameRepository.save(name);
+            addNameStat(name, country1, "Girl", 2023, 100, 10);
+            royalName = name;
+        }
+        var queen = new com.baibyname.domain.FamousBearer();
+        queen.setPublicName("Queen " + prefix);
+        queen.setSubcategory(com.baibyname.domain.FamousBearer.Subcategory.ROYALTY);
+        queen.setCreatedAt(OffsetDateTime.now());
+        queen.getGivenNames().add(royalName);
+        famousBearerRepository.save(queen);
+
+        var page = givenNameService.findByNameKnownInAllCountries(
+                List.of(country1), Set.of(com.baibyname.domain.FamousBearer.Subcategory.ROYALTY),
+                PageRequest.of(0, 10));
+
+        assertThat(page.getContent()).extracting(GivenName::getName).contains(royalName.getName());
+        assertThat(page.getContent()).hasSize((int) Math.min(10, page.getTotalElements()));
+    }
+
+    private List<String> boyNames() {
+        return givenNameService.findBySexShare(List.of(country1), Set.of("Boy"), Set.of(), PageRequest.of(0, 1000))
+                .getContent().stream().map(GivenName::getName).toList();
+    }
 }

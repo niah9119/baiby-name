@@ -67,21 +67,69 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
     List<GivenName> findByNameContainingIgnoreCase(String name);
 
     /**
-     * Find names known in all given countries (intersection semantics).
+     * Find names known in all given countries (intersection semantics): the name has
+     * recorded births in every one of them. Reads NameSexTotal, not the yearly name_stat rows.
      */
-    @Query("""
+    @Query(value = """
         SELECT gn FROM GivenName gn
         WHERE gn.id IN (
-            SELECT ns.givenName.id FROM NameStat ns
-            WHERE ns.country IN :countries
-            GROUP BY ns.givenName.id
-            HAVING COUNT(DISTINCT ns.country) = :countryCount
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
         )
         ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+        )
         """)
     Page<GivenName> findByNameKnownInAllCountries(
-            @Param("countries") List<Country> countries,
+            @Param("countryIds") List<Long> countryIds,
             @Param("countryCount") int countryCount,
+            Pageable pageable);
+
+    /**
+     * Names known in all given countries that also have a famous bearer in one of the
+     * subcategories. Both conditions are in the query, so the page and its total describe
+     * the same set; filtering a page of country names afterwards showed none (as in #151).
+     */
+    @Query(value = """
+        SELECT gn FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        """)
+    Page<GivenName> findByNameKnownInAllCountriesAndSubcategories(
+            @Param("countryIds") List<Long> countryIds,
+            @Param("countryCount") int countryCount,
+            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
             Pageable pageable);
 
     /**
@@ -90,14 +138,14 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
     @Query("""
         SELECT COUNT(gn) FROM GivenName gn
         WHERE gn.id IN (
-            SELECT ns.givenName.id FROM NameStat ns
-            WHERE ns.country IN :countries
-            GROUP BY ns.givenName.id
-            HAVING COUNT(DISTINCT ns.country) = :countryCount
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING COUNT(DISTINCT t.id.countryId) = :countryCount
         )
         """)
     long countByNameKnownInAllCountries(
-            @Param("countries") List<Country> countries,
+            @Param("countryIds") List<Long> countryIds,
             @Param("countryCount") int countryCount);
 
     /**
@@ -139,78 +187,139 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             @Param("sex") String sex,
             @Param("countryCount") int countryCount);
 
-    /**
-     * Find names by sex with share threshold filtering in all given countries.
+    /*
+     * Sex filter. A name is kept when the selected sexes together make up at least
+     * :threshold percent of its recorded births: in the selected countries taken
+     * together, or in all countries when none is selected.
      *
-     * A name appears under a sex when that sex accounts for at least the share threshold
-     * percentage of the name's total recorded usage in each selected country.
+     * Totals come from NameSexTotal (one row per name, country and sex), not from the
+     * yearly name_stat rows: the same aggregate over name_stat took over a second.
      *
-     * <p>For each country, we calculate:
-     *   (count for this sex in this country) / (total count for this name in this country) >= SHARE_THRESHOLD
-     *
-     * <p>A name is included if it satisfies this condition in ALL selected countries.
-     *
-     * @param countries    list of countries to filter by (must not be empty)
-     * @param sex          the sex to filter by
-     * @param countryCount number of countries (for HAVING clause)
-     * @param threshold    share threshold (0.0 to 100.0)
-     * @param pageable     pagination parameters
-     * @return page of names where the specified sex has >= threshold% share in all countries
+     * Summing the selected sexes is the same rule as "any selected sex alone reaches the
+     * threshold", because the sex column holds only Boy and Girl (CHECK constraint) and
+     * the threshold is at most 50% (asserted in BrowseService): selecting both keeps every
+     * name, since one of the two always has at least half. The comparison is written as a
+     * multiplication so that a name whose total is zero is simply not kept.
      */
-    @Query("""
+
+    @Query(value = """
         SELECT gn FROM GivenName gn
         WHERE gn.id IN (
-            SELECT ns2.givenName.id FROM NameStat ns2
-            WHERE ns2.country IN :countries
-            AND ns2.sex = :sex
-            GROUP BY ns2.givenName.id
-            HAVING SUM(ns2.count) * 100.0 / (
-                SELECT SUM(ns3.count) FROM NameStat ns3
-                WHERE ns3.givenName.id = ns2.givenName.id
-                AND ns3.country IN :countries
-            ) >= :threshold
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
         )
         ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
         """)
-    Page<GivenName> findBySexShareInAllCountries(
-            @Param("countries") List<Country> countries,
-            @Param("sex") String sex,
-            @Param("countryCount") int countryCount,
+    Page<GivenName> findBySexShare(
+            @Param("sexes") java.util.Set<String> sexes,
             @Param("threshold") double threshold,
             Pageable pageable);
 
-    /**
-     * Find names by sex with share threshold filtering across all countries (global).
-     *
-     * A name appears under a sex when that sex accounts for at least the share threshold
-     * percentage of the name's total recorded usage globally.
-     *
-     * <p>For each name, we calculate:
-     *   (total count for this sex globally) / (total count for this name globally) >= SHARE_THRESHOLD
-     *
-     * <p>A name is included if it satisfies this condition.
-     *
-     * @param sex       the sex to filter by
-     * @param threshold share threshold (0.0 to 100.0)
-     * @param pageable  pagination parameters
-     * @return page of names where the specified sex has >= threshold% share globally
-     */
-    @Query("""
+    @Query(value = """
         SELECT gn FROM GivenName gn
         WHERE gn.id IN (
-            SELECT ns2.givenName.id FROM NameStat ns2
-            WHERE ns2.sex = :sex
-            GROUP BY ns2.givenName.id
-            HAVING SUM(ns2.count) * 100.0 / (
-                SELECT SUM(ns3.count) FROM NameStat ns3
-                WHERE ns3.givenName.id = ns2.givenName.id
-            ) >= :threshold
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
         )
         ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
         """)
-    Page<GivenName> findBySexShareGlobally(
-            @Param("sex") String sex,
+    Page<GivenName> findBySexShareInCountries(
+            @Param("countryIds") List<Long> countryIds,
+            @Param("sexes") java.util.Set<String> sexes,
             @Param("threshold") double threshold,
+            Pageable pageable);
+
+    @Query(value = """
+        SELECT gn FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        """)
+    Page<GivenName> findBySexShareAndSubcategories(
+            @Param("sexes") java.util.Set<String> sexes,
+            @Param("threshold") double threshold,
+            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
+            Pageable pageable);
+
+    @Query(value = """
+        SELECT gn FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        ORDER BY gn.name ASC
+        """, countQuery = """
+        SELECT COUNT(gn) FROM GivenName gn
+        WHERE gn.id IN (
+            SELECT t.id.givenNameId FROM NameSexTotal t
+            WHERE t.id.countryId IN :countryIds
+            GROUP BY t.id.givenNameId
+            HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
+                   >= :threshold * SUM(t.total)
+        )
+        AND EXISTS (
+            SELECT 1 FROM gn.famousBearers nfb
+            JOIN nfb.famousBearer fb
+            WHERE fb.subcategory IN :subcategories
+        )
+        """)
+    Page<GivenName> findBySexShareInCountriesAndSubcategories(
+            @Param("countryIds") List<Long> countryIds,
+            @Param("sexes") java.util.Set<String> sexes,
+            @Param("threshold") double threshold,
+            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
             Pageable pageable);
 
     /**
@@ -250,132 +359,6 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             @Param("countries") List<Country> countries,
             @Param("minYear") int minYear,
             @Param("countryCount") int countryCount);
-
-    /**
-     * Count names by sex with share threshold filtering in all given countries.
-     * Used for pagination to get the true total before pagination is applied.
-     *
-     * @param countries list of countries to filter by (must not be empty)
-     * @param sex the sex to filter by (Boy or Girl)
-     * @param countryCount number of countries (for HAVING clause)
-     * @param threshold share threshold (0.0 to 100.0)
-     * @return count of names where the specified sex has >= threshold% share in all countries
-     */
-    @Query("""
-        SELECT COUNT(gn) FROM GivenName gn
-        WHERE gn.id IN (
-            SELECT ns2.givenName.id FROM NameStat ns2
-            WHERE ns2.country IN :countries
-            AND ns2.sex = :sex
-            GROUP BY ns2.givenName.id
-            HAVING SUM(ns2.count) * 100.0 / (
-                SELECT SUM(ns3.count) FROM NameStat ns3
-                WHERE ns3.givenName.id = ns2.givenName.id
-                AND ns3.country IN :countries
-            ) >= :threshold
-        )
-        """)
-    long countBySexShareInAllCountries(
-            @Param("countries") List<Country> countries,
-            @Param("sex") String sex,
-            @Param("countryCount") int countryCount,
-            @Param("threshold") double threshold);
-
-    /**
-     * Count names by sex with share threshold filtering in all given countries.
-     * Used for pagination to get the true total before pagination is applied.
-     *
-     * This method takes a collection of sexes and returns COUNT(DISTINCT gn) to avoid
-     * double-counting names that qualify for multiple sexes (unisex names).
-     *
-     * The query uses EXISTS to check each selected sex independently, ensuring that
-     * a name is counted if it meets the threshold for ANY selected sex, not the sum
-     * of all selected sexes. This guards against incorrect results when a third sex
-     * value exists in the database.
-     *
-     * @param countries list of countries to filter by (must not be empty)
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @param countryCount number of countries (for HAVING clause)
-     * @param threshold share threshold (0.0 to 100.0)
-     * @return count of distinct names where at least one selected sex has >= threshold% share in all countries
-     */
-    @Query("""
-        SELECT COUNT(DISTINCT gn) FROM GivenName gn
-        WHERE EXISTS (
-            SELECT 1 FROM NameStat ns
-            WHERE ns.givenName.id = gn.id
-            AND ns.country IN :countries
-            AND ns.sex IN :sexes
-            GROUP BY ns.givenName.id, ns.sex
-            HAVING SUM(ns.count) * 100.0 / (
-                SELECT SUM(ns2.count) FROM NameStat ns2
-                WHERE ns2.givenName.id = gn.id
-                AND ns2.country IN :countries
-            ) >= :threshold
-        )
-        """)
-    long countBySexShareInAllCountries(
-            @Param("countries") List<Country> countries,
-            @Param("sexes") java.util.Set<String> sexes,
-            @Param("countryCount") int countryCount,
-            @Param("threshold") double threshold);
-
-    /**
-     * Count names by sex with share threshold filtering across all countries (global).
-     * Used for pagination to get the true total before pagination is applied.
-     *
-     * @param sex the sex to filter by (Boy or Girl)
-     * @param threshold share threshold (0.0 to 100.0)
-     * @return count of names where the specified sex has >= threshold% share globally
-     */
-    @Query("""
-        SELECT COUNT(gn) FROM GivenName gn
-        WHERE gn.id IN (
-            SELECT ns2.givenName.id FROM NameStat ns2
-            WHERE ns2.sex = :sex
-            GROUP BY ns2.givenName.id
-            HAVING SUM(ns2.count) * 100.0 / (
-                SELECT SUM(ns3.count) FROM NameStat ns3
-                WHERE ns3.givenName.id = ns2.givenName.id
-            ) >= :threshold
-        )
-        """)
-    long countBySexShareGlobally(
-            @Param("sex") String sex,
-            @Param("threshold") double threshold);
-
-    /**
-     * Count names by sex with share threshold filtering across all countries (global).
-     * Used for pagination to get the true total before pagination is applied.
-     *
-     * This method takes a collection of sexes and returns COUNT(DISTINCT gn) to avoid
-     * double-counting names that qualify for multiple sexes (unisex names).
-     *
-     * The query uses EXISTS to check each selected sex independently, ensuring that
-     * a name is counted if it meets the threshold for ANY selected sex, not the sum
-     * of all selected sexes. This guards against incorrect results when a third sex
-     * value exists in the database.
-     *
-     * @param sexes collection of sexes to match (e.g., "Boy", "Girl")
-     * @param threshold share threshold (0.0 to 100.0)
-     * @return count of distinct names where at least one selected sex has >= threshold% share globally
-     */
-    @Query("""
-        SELECT COUNT(DISTINCT gn) FROM GivenName gn
-        WHERE EXISTS (
-            SELECT 1 FROM NameStat ns
-            WHERE ns.givenName.id = gn.id
-            AND ns.sex IN :sexes
-            GROUP BY ns.givenName.id, ns.sex
-            HAVING SUM(ns.count) * 100.0 / (
-                SELECT SUM(ns2.count) FROM NameStat ns2
-                WHERE ns2.givenName.id = gn.id
-            ) >= :threshold
-        )
-        """)
-    long countBySexShareGlobally(
-            @Param("sexes") java.util.Set<String> sexes,
-            @Param("threshold") double threshold);
 
     /**
      * Find all distinct sex values in the database.
@@ -487,157 +470,6 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
         ORDER BY gn.name ASC
         """)
     Page<GivenName> findByFamousBearerSubcategories(
-            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
-            Pageable pageable);
-
-    /**
-     * Count names with famous bearers in the given subcategories AND matching the sex share threshold
-     * in all given countries.
-     * Used for pagination to get the true total before filtering.
-     *
-     * @param countries list of countries to filter by (must not be empty)
-     * @param sexes set of sexes to match (e.g., "Boy", "Girl")
-     * @param countryCount number of countries (for HAVING clause)
-     * @param subcategories set of subcategories to match
-     * @return count of distinct names where at least one selected sex has >= threshold% share
-     *         in all countries AND the name has a famous bearer in one of the subcategories
-     */
-    @Query("""
-        SELECT COUNT(DISTINCT gn) FROM GivenName gn
-        WHERE EXISTS (
-            SELECT 1 FROM NameStat ns
-            WHERE ns.givenName.id = gn.id
-            AND ns.country IN :countries
-            AND ns.sex IN :sexes
-            GROUP BY ns.givenName.id, ns.sex
-            HAVING SUM(ns.count) * 100.0 / (
-                SELECT SUM(ns2.count) FROM NameStat ns2
-                WHERE ns2.givenName.id = gn.id
-                AND ns2.country IN :countries
-            ) >= :threshold
-        )
-        AND EXISTS (
-            SELECT 1 FROM gn.famousBearers nfb
-            JOIN nfb.famousBearer fb
-            WHERE fb.subcategory IN :subcategories
-        )
-        """)
-    long countByFamousBearerSubcategoriesAndSexShareInAllCountries(
-            @Param("countries") List<Country> countries,
-            @Param("sexes") java.util.Set<String> sexes,
-            @Param("countryCount") int countryCount,
-            @Param("threshold") double threshold,
-            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories);
-
-    /**
-     * Find names with famous bearers in the given subcategories AND matching the sex share threshold
-     * in all given countries, with pagination.
-     *
-     * @param countries list of countries to filter by (must not be empty)
-     * @param sexes set of sexes to match (e.g., "Boy", "Girl")
-     * @param countryCount number of countries (for HAVING clause)
-     * @param threshold share threshold (0.0 to 100.0)
-     * @param subcategories set of subcategories to match
-     * @param pageable pagination parameters
-     * @return page of names where at least one selected sex has >= threshold% share
-     *         in all countries AND the name has a famous bearer in one of the subcategories
-     */
-    @Query("""
-        SELECT gn FROM GivenName gn
-        WHERE EXISTS (
-            SELECT 1 FROM NameStat ns
-            WHERE ns.givenName.id = gn.id
-            AND ns.country IN :countries
-            AND ns.sex IN :sexes
-            GROUP BY ns.givenName.id, ns.sex
-            HAVING SUM(ns.count) * 100.0 / (
-                SELECT SUM(ns2.count) FROM NameStat ns2
-                WHERE ns2.givenName.id = gn.id
-                AND ns2.country IN :countries
-            ) >= :threshold
-        )
-        AND EXISTS (
-            SELECT 1 FROM gn.famousBearers nfb
-            JOIN nfb.famousBearer fb
-            WHERE fb.subcategory IN :subcategories
-        )
-        ORDER BY gn.name ASC
-        """)
-    Page<GivenName> findByNameWithSubcategoryAndSexShareInAllCountries(
-            @Param("countries") List<Country> countries,
-            @Param("sexes") java.util.Set<String> sexes,
-            @Param("countryCount") int countryCount,
-            @Param("threshold") double threshold,
-            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
-            Pageable pageable);
-
-    /**
-     * Count names with famous bearers in the given subcategories AND matching the sex share threshold
-     * globally (across all countries).
-     * Used for pagination to get the true total before filtering.
-     *
-     * @param sexes set of sexes to match (e.g., "Boy", "Girl")
-     * @param threshold share threshold (0.0 to 100.0)
-     * @param subcategories set of subcategories to match
-     * @return count of distinct names where at least one selected sex has >= threshold% share
-     *         globally AND the name has a famous bearer in one of the subcategories
-     */
-    @Query("""
-        SELECT COUNT(DISTINCT gn) FROM GivenName gn
-        WHERE EXISTS (
-            SELECT 1 FROM NameStat ns
-            WHERE ns.givenName.id = gn.id
-            AND ns.sex IN :sexes
-            GROUP BY ns.givenName.id, ns.sex
-            HAVING SUM(ns.count) * 100.0 / (
-                SELECT SUM(ns2.count) FROM NameStat ns2
-                WHERE ns2.givenName.id = gn.id
-            ) >= :threshold
-        )
-        AND EXISTS (
-            SELECT 1 FROM gn.famousBearers nfb
-            JOIN nfb.famousBearer fb
-            WHERE fb.subcategory IN :subcategories
-        )
-        """)
-    long countByFamousBearerSubcategoriesAndSexShareGlobally(
-            @Param("sexes") java.util.Set<String> sexes,
-            @Param("threshold") double threshold,
-            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories);
-
-    /**
-     * Find names with famous bearers in the given subcategories AND matching the sex share threshold
-     * globally (across all countries), with pagination.
-     *
-     * @param sexes set of sexes to match (e.g., "Boy", "Girl")
-     * @param threshold share threshold (0.0 to 100.0)
-     * @param subcategories set of subcategories to match
-     * @param pageable pagination parameters
-     * @return page of names where at least one selected sex has >= threshold% share
-     *         globally AND the name has a famous bearer in one of the subcategories
-     */
-    @Query("""
-        SELECT gn FROM GivenName gn
-        WHERE EXISTS (
-            SELECT 1 FROM NameStat ns
-            WHERE ns.givenName.id = gn.id
-            AND ns.sex IN :sexes
-            GROUP BY ns.givenName.id, ns.sex
-            HAVING SUM(ns.count) * 100.0 / (
-                SELECT SUM(ns2.count) FROM NameStat ns2
-                WHERE ns2.givenName.id = gn.id
-            ) >= :threshold
-        )
-        AND EXISTS (
-            SELECT 1 FROM gn.famousBearers nfb
-            JOIN nfb.famousBearer fb
-            WHERE fb.subcategory IN :subcategories
-        )
-        ORDER BY gn.name ASC
-        """)
-    Page<GivenName> findByNameWithSubcategoryAndSexShareGlobally(
-            @Param("sexes") java.util.Set<String> sexes,
-            @Param("threshold") double threshold,
             @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
             Pageable pageable);
 
