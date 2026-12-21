@@ -8,6 +8,7 @@ import com.baibyname.domain.NameStyle;
 import com.baibyname.domain.NameDescription;
 import com.baibyname.domain.NameStat;
 import com.baibyname.dto.CountryStat;
+import com.baibyname.repository.CountryRepository;
 import com.baibyname.repository.GivenNameRepository;
 import com.baibyname.repository.NameDescriptionRepository;
 import com.baibyname.repository.NameStatRepository;
@@ -37,14 +38,17 @@ public class GivenNameService {
     private final NameStatRepository nameStatRepository;
     private final NameStyleRepository nameStyleRepository;
     private final NameDescriptionRepository nameDescriptionRepository;
+    private final CountryRepository countryRepository;
 
     public GivenNameService(GivenNameRepository givenNameRepository, NameStatRepository nameStatRepository,
                             NameStyleRepository nameStyleRepository,
-                            NameDescriptionRepository nameDescriptionRepository) {
+                            NameDescriptionRepository nameDescriptionRepository,
+                            CountryRepository countryRepository) {
         this.givenNameRepository = givenNameRepository;
         this.nameStatRepository = nameStatRepository;
         this.nameStyleRepository = nameStyleRepository;
         this.nameDescriptionRepository = nameDescriptionRepository;
+        this.countryRepository = countryRepository;
     }
 
     /**
@@ -152,10 +156,12 @@ public class GivenNameService {
     /**
      * Popularity filter as a paginated query (#171), applied together with the sex-share
      * rule and the category when they are set, so the page and its total describe the
-     * same set. See {@link com.baibyname.repository.GivenNameRepository} for the rule,
-     * including what happens with no country selected.
+     * same set. One query for both sides of the split; see
+     * {@link com.baibyname.repository.GivenNameRepository#findBySexSharePopularityInCountriesAndSubcategories}
+     * for the rule, including what happens with no country selected.
      *
-     * @param countries     selected countries; empty means none selected
+     * @param countries     selected countries; empty means none selected, and then the
+     *                      filter reads over the Name Universe (CONTEXT.md)
      * @param sexes         selected sexes; empty means no sex filter
      * @param subcategories famous-bearer subcategories; empty means no category filter
      * @param common        true for "common lately", false for "uncommon lately"
@@ -165,32 +171,31 @@ public class GivenNameService {
     public Page<GivenName> findByPopularity(List<Country> countries, Set<String> sexes,
                                             Set<FamousBearer.Subcategory> subcategories,
                                             boolean common, int currentYear, Pageable pageable) {
-        int minYear = lastFiveYearsStartYear(currentYear);
+        // The top of the "last 5 years" range is the current year, so a future-dated
+        // statistic cannot make a name Common Lately early. Uncommon Lately passes 0 as
+        // the first year, which makes every year of every name "lately"; the query
+        // chooses Common / Uncommon with that one value (see its javadoc).
+        int statYear = common ? lastFiveYearsStartYear(currentYear) : 0;
         long categoryRank = subcategories.isEmpty() ? 0 : 1;
         double threshold = BrowseService.SHARE_THRESHOLD;
         // The share of both sexes is the whole record, so with no sex selected every name
         // with recorded births passes and the popularity filter alone decides.
-        // The top of the "last 5 years" range is the current year, so a future-dated
-        // statistic cannot make a name Common Lately early. Uncommon Lately passes 0 as
-        // the first year, which makes every year of every name "lately"; the repository
-        // chooses Common / Uncommon with that one value (see its javadoc).
-        int statYear = common ? minYear : 0;
         java.util.Set<String> sexesForShare = sexes.isEmpty() ? Set.of("Boy", "Girl") : sexes;
 
-        if (countries.isEmpty()) {
-            // No country membership is required: every name is split by Common Lately.
-            return givenNameRepository.findBySexSharePopularityAndSubcategories(
-                    sexesForShare, threshold, categoryRank, statYear, currentYear,
-                    subcategories, pageable);
-        }
-
-        List<Long> countryIds = countryIds(countries);
-        int countryCount = countryIds.size();
-        // Common Lately needs a top-100 row in every selected country; Uncommon Lately is
-        // every other name known in every selected country.
+        List<Long> countryIds = countries.isEmpty()
+                ? allCountryIds()
+                : countryIds(countries);
+        // With countries selected, Common Lately needs a top-100 row in every one of them
+        // and Uncommon Lately every other name known in every one of them. With none
+        // selected, every country is selected: a top-100 row somewhere is Common Lately,
+        // and Uncommon Lately is every name.
         return givenNameRepository.findBySexSharePopularityInCountriesAndSubcategories(
-                countryIds, sexesForShare, threshold, countryCount, categoryRank,
+                countryIds, sexesForShare, threshold, countryIds.size(), categoryRank,
                 statYear, currentYear, subcategories, pageable);
+    }
+
+    private List<Long> allCountryIds() {
+        return countryRepository.findAll().stream().map(Country::getId).toList();
     }
 
     /**

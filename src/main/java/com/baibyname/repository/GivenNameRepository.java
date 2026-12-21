@@ -284,85 +284,6 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
             Pageable pageable);
 
-    /**
-     * Popularity filter with no country selected (#171), together with the sex-share rule
-     * and the category. Every condition is in the one query, so the page and its total
-     * describe the same set and every page is full.
-     *
-     * <p>Common Lately is "a top-100 row in any of the last 5 years, somewhere" and
-     * Uncommon Lately is every other Given Name, so the two together cover the whole set
-     * of names whatever the other filters are. The share rule of #170 still applies: a
-     * name passes when the selected sexes make up at least {@code threshold} percent of
-     * its recorded births, summed over every country. When no sex is selected the caller
-     * passes both sexes, so the share is the whole record and every name with births
-     * passes; a name with no recorded birth has no share to fail and is kept.
-     *
-     * <p>The category condition is a count comparison ({@code categoryRank}: 1 when a
-     * category is selected), because Hibernate will not compare EXISTS with a parameter.
-     *
-     * <p>Whether this is Common Lately or Uncommon Lately is two halves of an OR, each
-     * negated inside the other, so {@code :minYear} (the first of the last 5 years, or 0
-     * for Uncommon Lately) chooses between them with one bound value: a name with no
-     * top-100 row lately fails "Common Lately" and passes "Uncommon Lately" on its
-     * negation. No condition has to be switched off by a boolean, which Hibernate 6.6
-     * cannot express here: it writes a boolean parameter into the query as a cast string
-     * ("? = false") that Postgres will not execute.
-     */
-    @Query(value = """
-        SELECT gn FROM GivenName gn
-        WHERE ((EXISTS (
-                  SELECT 1 FROM NameStat cl
-                  WHERE cl.givenName.id = gn.id
-                    AND cl.year BETWEEN :minYear AND :latestYear
-                    AND cl.rank <= 100))
-               OR (NOT (EXISTS (
-                  SELECT 1 FROM NameStat cl
-                  WHERE cl.givenName.id = gn.id
-                    AND cl.year BETWEEN :minYear AND :latestYear
-                    AND cl.rank <= 100)) AND :minYear = 0))
-        AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t WHERE t.id.givenNameId = gn.id)
-             OR gn.id IN (
-                SELECT t.id.givenNameId FROM NameSexTotal t
-                GROUP BY t.id.givenNameId
-                HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
-                       >= :threshold * SUM(t.total))
-        )
-        AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
-               JOIN nfb.famousBearer fb
-               WHERE fb.subcategory IN :subcategories) >= :categoryRank
-        ORDER BY gn.name ASC
-        """, countQuery = """
-        SELECT COUNT(gn) FROM GivenName gn
-        WHERE ((EXISTS (
-                  SELECT 1 FROM NameStat cl
-                  WHERE cl.givenName.id = gn.id
-                    AND cl.year BETWEEN :minYear AND :latestYear
-                    AND cl.rank <= 100))
-               OR (NOT (EXISTS (
-                  SELECT 1 FROM NameStat cl
-                  WHERE cl.givenName.id = gn.id
-                    AND cl.year BETWEEN :minYear AND :latestYear
-                    AND cl.rank <= 100)) AND :minYear = 0))
-        AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t WHERE t.id.givenNameId = gn.id)
-             OR gn.id IN (
-                SELECT t.id.givenNameId FROM NameSexTotal t
-                GROUP BY t.id.givenNameId
-                HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
-                       >= :threshold * SUM(t.total))
-        )
-        AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
-               JOIN nfb.famousBearer fb
-               WHERE fb.subcategory IN :subcategories) >= :categoryRank
-        """)
-    Page<GivenName> findBySexSharePopularityAndSubcategories(
-            @Param("sexes") java.util.Set<String> sexes,
-            @Param("threshold") double threshold,
-            @Param("categoryRank") long categoryRank,
-            @Param("minYear") int minYear,
-            @Param("latestYear") int latestYear,
-            @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
-            Pageable pageable);
-
     @Query(value = """
         SELECT gn FROM GivenName gn
         WHERE gn.id IN (
@@ -420,16 +341,21 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
      *
      * <p>The category condition is a count comparison ({@code categoryRank}: 1 when a
      * category is selected) because Hibernate will not compare EXISTS with a parameter.
-     * Common Lately and Uncommon Lately are two halves of one OR, each negated inside the
-     * other, so {@code :minYear} (the first of the last 5 years, or 0 for Uncommon
-     * Lately) chooses between them with one bound value: a row with no top-100 row lately
-     * fails "Common Lately" and then passes "Uncommon Lately" on the Known In count. See
-     * {@link #findBySexSharePopularityAndSubcategories} for why a boolean cannot switch
-     * this condition off.
+     *
+     * <p>Common Lately and Uncommon Lately share the one top-100 condition and differ
+     * only in the negation around it, so {@code :minYear} (the first of the last 5
+     * years, or 0 for Uncommon Lately) chooses between them with one bound value: a name
+     * with no top-100 row lately fails the Common Lately half and passes the Uncommon
+     * Lately half on the Known In count. The caller passes every country as
+     * {@code :countryIds} and its number as {@code :countryCount} when no country is
+     * selected, which makes "in every selected country" read over the Name Universe
+     * (CONTEXT.md, #171): Common Lately is a top-100 row somewhere, Uncommon Lately is
+     * every name, and a name with no recorded birth anywhere is kept by the share rule,
+     * as a name with no birth in a selected country is by the country filter.
      */
     @Query(value = """
         SELECT gn FROM GivenName gn
-WHERE (
+        WHERE (
                (EXISTS (
                    SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
                       AND cl.year BETWEEN :minYear AND :latestYear
@@ -469,7 +395,7 @@ WHERE (
         ORDER BY gn.name ASC
         """, countQuery = """
         SELECT COUNT(gn) FROM GivenName gn
-WHERE (
+        WHERE (
                (EXISTS (
                    SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
                       AND cl.year BETWEEN :minYear AND :latestYear

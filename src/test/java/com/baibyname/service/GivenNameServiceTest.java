@@ -65,6 +65,7 @@ class GivenNameServiceTest {
     private com.baibyname.repository.NameDescriptionRepository nameDescriptionRepository;
 
 
+
     private Country country1;
     private Country country2;
 
@@ -282,13 +283,18 @@ class GivenNameServiceTest {
 
         var common = findAllByPopularity(tag, List.of(country1, country2), true);
         var uncommon = findAllByPopularity(tag, List.of(country1, country2), false);
+        // Each alone over the two countries: a name in both answers would show here.
+        var commonAlone = findAllByPopularity(tag, List.of(country1, country2), true);
+        var uncommonAlone = findAllByPopularity(tag, List.of(country1, country2), false);
+        assertThat(java.util.stream.Stream.concat(commonAlone.stream(), uncommonAlone.stream()))
+                .doesNotHaveDuplicates();
         var knownInAll = givenNameRepository
                 .findByNameKnownInAllCountries(List.of(country1.getId(), country2.getId()), 2, PageRequest.of(0, 500))
                 .getContent().stream().map(GivenName::getName)
                 .filter(n -> n.startsWith("Pop" + tag)).toList();
 
         assertThat(common).as("common=%s uncommon=%s knownInAll=%s", common, uncommon, knownInAll)
-                .containsExactly(commonInBoth.getName());
+                .containsExactlyInAnyOrder(commonInBoth.getName());
         assertThat(uncommon).containsExactly(knownInBoth.getName());
         assertThat(java.util.stream.Stream.concat(common.stream(), uncommon.stream()))
                 .doesNotHaveDuplicates()
@@ -305,6 +311,8 @@ class GivenNameServiceTest {
         var commonSomewhere = named(tag + "a", currentYear(), 50);
         var commonLongAgo = named(tag + "b", currentYear() - 6, 10);
         var knownUncommon = named(tag + "c", currentYear(), 900);
+        // No statistics at all: still Uncommon Lately, not in neither.
+        var noStats = newGivenName(tag + "d");
 
         var common = findAllByPopularity(tag, List.of(), true);
         var uncommon = findAllByPopularity(tag, List.of(), false);
@@ -312,7 +320,8 @@ class GivenNameServiceTest {
                 .filter(n -> n.startsWith("Pop" + tag)).toList();
 
         assertThat(common).containsExactlyInAnyOrder(commonSomewhere.getName());
-        assertThat(uncommon).containsExactlyInAnyOrder(knownUncommon.getName(), commonLongAgo.getName());
+        assertThat(uncommon).as("uncommon=%s", uncommon)
+                .containsExactlyInAnyOrder(knownUncommon.getName(), commonLongAgo.getName(), noStats.getName());
         assertThat(java.util.stream.Stream.concat(common.stream(), uncommon.stream()))
                 .doesNotHaveDuplicates()
                 .containsExactlyInAnyOrderElementsOf(everyName);
