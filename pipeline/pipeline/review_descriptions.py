@@ -237,6 +237,8 @@ def load_descriptions(
                 # Reviewed text stays until a reviewer says to replace it.
                 report["skipped_existing"] += 1
             else:
+                # An existing row is replaced in place; created_at stays as it was.
+                overwrite_existing = name in stored
                 row = {
                     "given_name_id": conn.execute(
                         text("SELECT id FROM given_name WHERE name = :name"), {"name": name}
@@ -258,7 +260,7 @@ def load_descriptions(
                         },
                     )
                 )
-                report["overwritten" if name in stored else "loaded"] += 1
+                report["overwritten" if overwrite_existing else "loaded"] += 1
     return report
 
 
