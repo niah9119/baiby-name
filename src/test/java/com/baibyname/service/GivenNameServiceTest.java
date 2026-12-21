@@ -187,7 +187,9 @@ class GivenNameServiceTest {
     void popularityWithSexFilterFillsEveryPageAndCountsTheSameSet() {
         // Fifteen Girl names in country1 that are Common Lately. Filtering one page of
         // candidates in memory showed 0-10 of them; every page must now be full and the
-        // total must count the same set the pages come from.
+        // total must count the same set the pages come from. The Boy share of a few per
+        // cent keeps the sex filter meaningful: the old behaviour returned the ten
+        // candidates whatever their sex, and only one of these fifteen passes it.
         long prefix = System.nanoTime();
         String tag = Long.toString(prefix);
         List<String> girls = new java.util.ArrayList<>();
@@ -195,12 +197,13 @@ class GivenNameServiceTest {
             var name = newGivenName(tag + (char) ('a' + i));
             girls.add(name.getName());
             addNameStat(name, country1, "Girl", currentYear(), 100, 10 + i);
+            addNameStat(name, country1, "Boy", currentYear(), 1, 5000);
         }
 
         var page = givenNameService.findByPopularity(
                 List.of(country1), Set.of("Girl"), Set.of(), true, currentYear(), PageRequest.of(0, 10));
         assertThat(page.getContent()).hasSize(10)
-                .allMatch(n -> boyNames().stream().noneMatch(n.getName()::equals));
+                .extracting(GivenName::getName).containsOnlyElementsOf(girls);
         assertThat(page.getTotalElements()).isEqualTo(girls.size());
 
         var second = givenNameService.findByPopularity(
@@ -314,6 +317,24 @@ class GivenNameServiceTest {
                 .doesNotHaveDuplicates()
                 .containsExactlyInAnyOrderElementsOf(everyName);
         assertThat(uncommon.size() + common.size()).isEqualTo(everyName.size());
+    }
+
+    @Test
+    void commonLatelyCountsCountriesNotYearlyRows() {
+        // Three top-100 rows in country1 alone is Common Lately in country1, not in
+        // country1 and country2. With countries selected, every selected country needs
+        // its own top-100 row.
+        long prefix = System.nanoTime();
+        String tag = Long.toString(prefix);
+        var threeRowsInOne = named(tag + "a", currentYear(), 50);
+        addNameStat(threeRowsInOne, country1, "Boy", currentYear() - 1, 100, 60);
+        addNameStat(threeRowsInOne, country1, "Boy", currentYear() - 2, 100, 70);
+        var inBoth = named(tag + "b", currentYear(), 50);
+        addNameStat(inBoth, country2, "Boy", currentYear(), 100, 60);
+
+        assertThat(findAllByPopularity(tag, List.of(country1), true)).containsExactly(threeRowsInOne.getName());
+        assertThat(findAllByPopularity(tag, List.of(country1, country2), true)).containsExactly(inBoth.getName());
+        assertThat(findAllByPopularity(tag, List.of(country1, country2), false)).containsExactly(threeRowsInOne.getName());
     }
 
     @Test

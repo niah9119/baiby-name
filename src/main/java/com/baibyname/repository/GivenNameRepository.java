@@ -297,15 +297,29 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
      * passes both sexes, so the share is the whole record and every name with births
      * passes; a name with no recorded birth has no share to fail and is kept.
      *
-     * <p>The popularity and category conditions are count comparisons ({@code commonRank}:
-     * 1 for Common Lately, 0 for Uncommon Lately; {@code categoryRank}: 1 when a category
-     * is selected), because Hibernate will not compare EXISTS or a subselect with a
-     * parameter, nor a CASE result with a parameter.
+     * <p>The category condition is a count comparison ({@code categoryRank}: 1 when a
+     * category is selected), because Hibernate will not compare EXISTS with a parameter.
+     *
+     * <p>Whether this is Common Lately or Uncommon Lately is two halves of an OR, each
+     * negated inside the other, so {@code :minYear} (the first of the last 5 years, or 0
+     * for Uncommon Lately) chooses between them with one bound value: a name with no
+     * top-100 row lately fails "Common Lately" and passes "Uncommon Lately" on its
+     * negation. No condition has to be switched off by a boolean, which Hibernate 6.6
+     * cannot express here: it writes a boolean parameter into the query as a cast string
+     * ("? = false") that Postgres will not execute.
      */
     @Query(value = """
         SELECT gn FROM GivenName gn
-        WHERE (:commonRank = 0 OR (SELECT COUNT(*) FROM NameStat cl
-                  WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100) >= 1)
+        WHERE ((EXISTS (
+                  SELECT 1 FROM NameStat cl
+                  WHERE cl.givenName.id = gn.id
+                    AND cl.year BETWEEN :minYear AND :latestYear
+                    AND cl.rank <= 100))
+               OR (NOT (EXISTS (
+                  SELECT 1 FROM NameStat cl
+                  WHERE cl.givenName.id = gn.id
+                    AND cl.year BETWEEN :minYear AND :latestYear
+                    AND cl.rank <= 100)) AND :minYear = 0))
         AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t WHERE t.id.givenNameId = gn.id)
              OR gn.id IN (
                 SELECT t.id.givenNameId FROM NameSexTotal t
@@ -319,8 +333,16 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
         ORDER BY gn.name ASC
         """, countQuery = """
         SELECT COUNT(gn) FROM GivenName gn
-        WHERE (:commonRank = 0 OR (SELECT COUNT(*) FROM NameStat cl
-                  WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100) >= 1)
+        WHERE ((EXISTS (
+                  SELECT 1 FROM NameStat cl
+                  WHERE cl.givenName.id = gn.id
+                    AND cl.year BETWEEN :minYear AND :latestYear
+                    AND cl.rank <= 100))
+               OR (NOT (EXISTS (
+                  SELECT 1 FROM NameStat cl
+                  WHERE cl.givenName.id = gn.id
+                    AND cl.year BETWEEN :minYear AND :latestYear
+                    AND cl.rank <= 100)) AND :minYear = 0))
         AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t WHERE t.id.givenNameId = gn.id)
              OR gn.id IN (
                 SELECT t.id.givenNameId FROM NameSexTotal t
@@ -335,9 +357,9 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
     Page<GivenName> findBySexSharePopularityAndSubcategories(
             @Param("sexes") java.util.Set<String> sexes,
             @Param("threshold") double threshold,
-            @Param("commonRank") long commonRank,
             @Param("categoryRank") long categoryRank,
             @Param("minYear") int minYear,
+            @Param("latestYear") int latestYear,
             @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
             Pageable pageable);
 
@@ -385,27 +407,53 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
      * afterwards gave short or empty pages and a total that counted a different set.
      *
      * <p>Common Lately is "a top-100 row in any of the last 5 years" in every selected
-     * country -- one such row per country, counted over the selected countries only --
-     * and Uncommon Lately is every other name known in every selected country: recorded
-     * births in each, read from {@code name_sex_total} exactly as the country filter reads
-     * it. Names with no recorded birth in one of the selected countries are in neither, so
-     * the two together cover every name known in the selected countries.
+     * country -- counted as distinct countries, so three such rows in one country are not
+     * three countries -- and Uncommon Lately is every other name that is Known In every
+     * selected country: recorded births in each, read from {@code name_sex_total} exactly
+     * as the country filter reads it. A name missing from one selected country is in
+     * neither, so the two together cover every name known in the selected countries.
      *
      * <p>The share rule of #170 applies over the selected countries when sexes are
      * selected; a name with no recorded birth in any of them has no share to fail and is
      * kept, as the country filter alone keeps it. When no sex is selected the caller
      * passes both sexes, so the share is the whole record.
      *
-     * <p>The popularity condition is a count comparison ({@code commonRank} is unused by
-     * this query: the per-country count threshold is {@code countryCount}), and the
-     * category one too, because Hibernate will not compare EXISTS or a subselect with a
-     * parameter, nor a CASE result with a parameter.
+     * <p>The category condition is a count comparison ({@code categoryRank}: 1 when a
+     * category is selected) because Hibernate will not compare EXISTS with a parameter.
+     * Common Lately and Uncommon Lately are two halves of one OR, each negated inside the
+     * other, so {@code :minYear} (the first of the last 5 years, or 0 for Uncommon
+     * Lately) chooses between them with one bound value: a row with no top-100 row lately
+     * fails "Common Lately" and then passes "Uncommon Lately" on the Known In count. See
+     * {@link #findBySexSharePopularityAndSubcategories} for why a boolean cannot switch
+     * this condition off.
      */
     @Query(value = """
         SELECT gn FROM GivenName gn
-        WHERE (:commonRank = 0 OR (SELECT COUNT(*) FROM NameStat cl
-                  WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100
-                    AND cl.country.id IN :countryIds) >= :countryCount)
+WHERE (
+               (EXISTS (
+                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
+                      AND cl.year BETWEEN :minYear AND :latestYear
+                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   AND (SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
+                        WHERE cl.givenName.id = gn.id
+                          AND cl.year BETWEEN :minYear AND :latestYear
+                          AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                       = :countryCount)
+               OR (NOT ((EXISTS (
+                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
+                      AND cl.year BETWEEN :minYear AND :latestYear
+                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   AND (SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
+                        WHERE cl.givenName.id = gn.id
+                          AND cl.year BETWEEN :minYear AND :latestYear
+                          AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                       = :countryCount)) AND (NOT EXISTS (
+                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
+                      AND cl.year BETWEEN :minYear AND :latestYear
+                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   AND (SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
+                        WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
+                       = :countryCount)))
         AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t
                            WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
              OR gn.id IN (
@@ -415,18 +463,37 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
                 HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
                        >= :threshold * SUM(t.total)
         ))
-        AND (SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
-               WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
-            = :countryCount
         AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
                JOIN nfb.famousBearer fb
                WHERE fb.subcategory IN :subcategories) >= :categoryRank
         ORDER BY gn.name ASC
         """, countQuery = """
         SELECT COUNT(gn) FROM GivenName gn
-        WHERE (:commonRank = 0 OR (SELECT COUNT(*) FROM NameStat cl
-                  WHERE cl.givenName = gn AND cl.year >= :minYear AND cl.rank <= 100
-                    AND cl.country.id IN :countryIds) >= :countryCount)
+WHERE (
+               (EXISTS (
+                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
+                      AND cl.year BETWEEN :minYear AND :latestYear
+                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   AND (SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
+                        WHERE cl.givenName.id = gn.id
+                          AND cl.year BETWEEN :minYear AND :latestYear
+                          AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                       = :countryCount)
+               OR (NOT ((EXISTS (
+                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
+                      AND cl.year BETWEEN :minYear AND :latestYear
+                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   AND (SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
+                        WHERE cl.givenName.id = gn.id
+                          AND cl.year BETWEEN :minYear AND :latestYear
+                          AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                       = :countryCount)) AND (NOT EXISTS (
+                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
+                      AND cl.year BETWEEN :minYear AND :latestYear
+                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   AND (SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
+                        WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
+                       = :countryCount)))
         AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t
                            WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
              OR gn.id IN (
@@ -436,9 +503,6 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
                 HAVING SUM(CASE WHEN t.id.sex IN :sexes THEN t.total ELSE 0 END) * 100.0
                        >= :threshold * SUM(t.total)
         ))
-        AND (SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
-               WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
-            = :countryCount
         AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
                JOIN nfb.famousBearer fb
                WHERE fb.subcategory IN :subcategories) >= :categoryRank
@@ -447,10 +511,10 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
             @Param("countryIds") List<Long> countryIds,
             @Param("sexes") java.util.Set<String> sexes,
             @Param("threshold") double threshold,
-            @Param("commonRank") long commonRank,
             @Param("countryCount") int countryCount,
             @Param("categoryRank") long categoryRank,
             @Param("minYear") int minYear,
+            @Param("latestYear") int latestYear,
             @Param("subcategories") java.util.Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
             Pageable pageable);
 
