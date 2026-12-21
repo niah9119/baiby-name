@@ -9,7 +9,9 @@ import com.baibyname.repository.FamousBearerRepository;
 import com.baibyname.repository.GivenNameRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -133,6 +135,14 @@ public class BrowseService {
     public Page<GivenName> getCandidates(Pageable pageable) {
         FilterState state = filterStateService.getState();
         List<Country> countries = resolveCountries(state.getCountries());
+
+        // Every query below orders by name; the plain findAll does not, so give it
+        // the same default sort (unless the caller asked for one) — otherwise the
+        // unfiltered list starts with arbitrary names and order changes between pages.
+        // Callers passing an explicit sort keep it; unpaged requests stay unpaged.
+        if (pageable.isPaged() && pageable.getSort().isUnsorted()) {
+            pageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by("name").ascending());
+        }
 
         // Get base query results - handle sex filter differently based on country selection
         Page<GivenName> result;
