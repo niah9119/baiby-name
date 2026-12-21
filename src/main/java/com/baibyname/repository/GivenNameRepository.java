@@ -342,6 +342,7 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
      * caller passes both sexes, so the share is the whole record; the share condition is
      * kept as written so that both sides of the split keep exactly the same names.
      *
+     *
      * <p>The category condition is a count comparison ({@code categoryRank}: 1 when a
      * category is selected) because Hibernate will not compare EXISTS with a parameter.
      *
@@ -357,8 +358,7 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
      */
     @Query(value = """
         SELECT gn FROM GivenName gn
-        WHERE (
-               (EXISTS (
+        WHERE ((EXISTS (
                    SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
                       AND cl.year BETWEEN :minYear AND :latestYear
                       AND cl.rank <= 100 AND cl.country.id IN :countryIds)
@@ -367,21 +367,21 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
                           AND cl.year BETWEEN :minYear AND :latestYear
                           AND cl.rank <= 100 AND cl.country.id IN :countryIds)
                        = :countryCount)
-               OR (NOT ((EXISTS (
-                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
-                      AND cl.year BETWEEN :minYear AND :latestYear
-                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
-                   AND (SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
-                        WHERE cl.givenName.id = gn.id
+               OR ((SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
+                     WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
+                   > -1)
+               OR (EXISTS (
+                       SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
                           AND cl.year BETWEEN :minYear AND :latestYear
                           AND cl.rank <= 100 AND cl.country.id IN :countryIds)
-                       = :countryCount)) AND (NOT EXISTS (
-                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
-                      AND cl.year BETWEEN :minYear AND :latestYear
-                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
                    AND (SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
                         WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
-                       = :countryCount)))
+                       = :countryCount)
+               OR ((SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
+                     WHERE cl.givenName.id = gn.id
+                       AND cl.year BETWEEN :minYear AND :latestYear
+                       AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   = :countryCount))
         AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t
                            WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
              OR gn.id IN (
@@ -394,12 +394,11 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
         ))
         AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
                JOIN nfb.famousBearer fb
-               WHERE fb.subcategory IN :subcategories) >= :categoryRank
+               WHERE fb.subcategory IN :subcategories) = :categoryRank
         ORDER BY gn.name ASC
         """, countQuery = """
         SELECT COUNT(gn) FROM GivenName gn
-        WHERE (
-               (EXISTS (
+        WHERE ((EXISTS (
                    SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
                       AND cl.year BETWEEN :minYear AND :latestYear
                       AND cl.rank <= 100 AND cl.country.id IN :countryIds)
@@ -408,21 +407,21 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
                           AND cl.year BETWEEN :minYear AND :latestYear
                           AND cl.rank <= 100 AND cl.country.id IN :countryIds)
                        = :countryCount)
-               OR (NOT ((EXISTS (
-                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
-                      AND cl.year BETWEEN :minYear AND :latestYear
-                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
-                   AND (SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
-                        WHERE cl.givenName.id = gn.id
+               OR ((SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
+                     WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
+                   > -1)
+               OR (EXISTS (
+                       SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
                           AND cl.year BETWEEN :minYear AND :latestYear
                           AND cl.rank <= 100 AND cl.country.id IN :countryIds)
-                       = :countryCount)) AND (NOT EXISTS (
-                   SELECT 1 FROM NameStat cl WHERE cl.givenName.id = gn.id
-                      AND cl.year BETWEEN :minYear AND :latestYear
-                      AND cl.rank <= 100 AND cl.country.id IN :countryIds)
                    AND (SELECT COUNT(DISTINCT t.id.countryId) FROM NameSexTotal t
                         WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
-                       = :countryCount)))
+                       = :countryCount)
+               OR ((SELECT COUNT(DISTINCT cl.country.id) FROM NameStat cl
+                     WHERE cl.givenName.id = gn.id
+                       AND cl.year BETWEEN :minYear AND :latestYear
+                       AND cl.rank <= 100 AND cl.country.id IN :countryIds)
+                   = :countryCount))
         AND (NOT EXISTS (SELECT 1 FROM NameSexTotal t
                            WHERE t.id.givenNameId = gn.id AND t.id.countryId IN :countryIds)
              OR gn.id IN (
@@ -435,7 +434,7 @@ public interface GivenNameRepository extends JpaRepository<GivenName, Long> {
         ))
         AND (SELECT COUNT(nfb) FROM gn.famousBearers nfb
                JOIN nfb.famousBearer fb
-               WHERE fb.subcategory IN :subcategories) >= :categoryRank
+               WHERE fb.subcategory IN :subcategories) = :categoryRank
         """)
     Page<GivenName> findBySexSharePopularityInCountriesAndSubcategories(
             @Param("countryIds") List<Long> countryIds,

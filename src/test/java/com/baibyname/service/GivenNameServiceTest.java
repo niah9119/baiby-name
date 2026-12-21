@@ -457,6 +457,8 @@ class GivenNameServiceTest {
             all.addAll(part.getContent().stream().map(GivenName::getName).toList());
         }
         assertThat(all).doesNotHaveDuplicates();
+        // One test can leave names of earlier tests behind in the same container, so
+        // paging past the total can reach rows of another test. Only this test's names.
         return all.stream().filter(n -> n.startsWith("Pop" + prefix)).toList();
     }
 

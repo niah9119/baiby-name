@@ -24,6 +24,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
@@ -40,6 +41,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -96,6 +98,9 @@ class BrowseControllerTest {
 
     @Autowired
     private FilterStateService filterStateService;
+
+    @Autowired
+    private com.baibyname.service.BrowseService browseService;
 
     @MockBean
     private RankerService rankerService;
@@ -599,6 +604,70 @@ class BrowseControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("UncommonLately")))
                 .andExpect(content().string(containsString("Uncommon")));
+    }
+
+    /**
+     * The page and its count describe the same set (#171): the candidate list and the
+     * "N name(s) found" line come from the one page the popularity query returns, so a
+     * filter applied to a page afterwards (#151's bug) cannot make them disagree.
+     */
+    @Test
+    void popularityFilterPageAndCountDescribeTheSameSet() throws Exception {
+        int year = java.time.Year.now().getValue();
+        // Twelve names known in SE: ten alphabetically first and never Common Lately,
+        // so the page of candidates is full of them; the eleventh is Common Lately and
+        // the twelfth Uncommon Lately. Filtering the page afterwards would show none.
+        List<GivenName> known = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            var filler = new GivenName();
+            filler.setName("PageFiller" + System.nanoTime() + String.format("%02d", i));
+            filler.setCreatedAt(OffsetDateTime.now());
+            givenNameRepository.save(filler);
+            saveStat(filler, sweden, "Girl", year, 500 + i);
+            known.add(filler);
+        }
+        var commonName = new GivenName();
+        commonName.setName("PageFillerZa" + System.nanoTime());
+        commonName.setCreatedAt(OffsetDateTime.now());
+        givenNameRepository.save(commonName);
+        saveStat(commonName, sweden, "Girl", year, 50);
+        known.add(commonName);
+        var uncommonName = new GivenName();
+        uncommonName.setName("PageFillerZb" + System.nanoTime());
+        uncommonName.setCreatedAt(OffsetDateTime.now());
+        givenNameRepository.save(uncommonName);
+        saveStat(uncommonName, sweden, "Boy", year, 500);
+        known.add(uncommonName);
+        // The two names sort last, so they sit on the second page of candidates.
+        known.sort(java.util.Comparator.comparing(GivenName::getName));
+        assertThat(known.subList(10, 12)).containsExactly(commonName, uncommonName);
+
+        // The filters, applied through the service the controller uses, then read back
+        // through the page the controller renders.
+        filterStateService.reset();
+        filterStateService.getState().getCountries().add("SE");
+        filterStateService.getState().setPopularityFilter("common_lately");
+        assertThat(filterStateService.getState().getPopularityFilter()).isEqualTo("common_lately");
+        var commonPage = browseService.getCandidatesForPage(PageRequest.of(0, 10));
+        assertThat(commonPage.getTotalElements()).isEqualTo(1);
+        assertThat(commonPage.getContent()).extracting(n -> n.name()).containsExactly(commonName.getName());
+
+        filterStateService.getState().setPopularityFilter("uncommon_lately");
+        var uncommonPage = browseService.getCandidatesForPage(PageRequest.of(0, 10));
+        assertThat(uncommonPage.getTotalElements()).isEqualTo(1);
+        assertThat(uncommonPage.getContent()).extracting(n -> n.name()).containsExactly(uncommonName.getName());
+    }
+
+    private void saveStat(GivenName name, Country country, String sex, int year, int rank) {
+        NameStat stat = new NameStat();
+        stat.setGivenName(name);
+        stat.setCountry(country);
+        stat.setSex(sex);
+        stat.setYear(year);
+        stat.setCount(100);
+        stat.setRank(rank);
+        stat.setCreatedAt(OffsetDateTime.now());
+        nameStatRepository.save(stat);
     }
 
     // --- Tests for celebrity filter ---
