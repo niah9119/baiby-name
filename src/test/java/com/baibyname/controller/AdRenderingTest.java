@@ -15,7 +15,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.MediaType;
-import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -43,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - Ads are shown to consenting logged-in users
  * - Ads are not shown to declined users
  * - Ads are not shown to anonymous users without consent cookie
- * - Empty states are distinct (consent required vs slot not configured)
+ * - A slot with no ID configured renders nothing at all (no "slot not configured" text)
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -191,8 +190,8 @@ class AdRenderingTest {
     }
 
     @Test
-    void emptyStateShowsSlotNotConfiguredWhenSlotMissing() throws Exception {
-        // Setup: Use a different page that has the between-browse-pages slot
+    void unconfiguredSlotRendersNothingVisible() throws Exception {
+        // Setup: ads enabled, but no slot ID configured for on-name-landing-page
         GivenName testName = new GivenName();
         testName.setName("SlotConfigTest" + System.nanoTime());
         testName.setCreatedAt(OffsetDateTime.now());
@@ -211,23 +210,25 @@ class AdRenderingTest {
         // Clear authentication for anonymous access
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
 
-        // Act: Get the page (it should have the between-browse-pages slot configured)
-        String responseHtml = mockMvc.perform(get("/browse"))
+        // Act: name landing page, whose slot is not configured via @DynamicPropertySource
+        String responseHtml = mockMvc.perform(get("/names/" + testName.getName()))
                 .andExpect(status().isOk())
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
 
-        // Assert: The slot is configured (via @DynamicPropertySource), so it won't show
-        // the "slot not configured" message. This test just verifies the page renders.
+        // Assert: no placeholder text, no empty slot box, no ad markup
+        assertThat(responseHtml)
+                .doesNotContain("Ad slot not configured")
+                .doesNotContain("ad-slot-empty")
+                .doesNotContain("adsbygoogle");
     }
 
     @Test
-    @WithMockUser
-    void loggedInUserWithFullConsent_seesAdMarkup() throws Exception {
-        // Setup: Create a name with stats
+    void slotConfiguredButNoSlotIdRendersNothingVisible() throws Exception {
+        // Setup: ads enabled and publisher configured, but no slot ID for any placement
         GivenName testName = new GivenName();
-        testName.setName("LoggedInUserTest" + System.nanoTime());
+        testName.setName("AdsOffTest" + System.nanoTime());
         testName.setCreatedAt(OffsetDateTime.now());
         givenNameRepository.save(testName);
 
@@ -241,18 +242,21 @@ class AdRenderingTest {
         stat.setCreatedAt(OffsetDateTime.now());
         nameStatRepository.save(stat);
 
-        // WithMockUser creates a logged-in user
-        // The consent is determined by database, but for test we just verify the flow
-        // Since no database consent exists, the user won't have full consent
-
-        // Act: Get the browse page
-        String responseHtml = mockMvc.perform(get("/browse"))
+        // Act/Assert: browse page with a full anonymous consent cookie. Before #172 this
+        // rendered an "Ad slot not configured" box in the consented visitor's face;
+        // now an unconfigured placement renders nothing at all.
+        String consentJson = "{\"cookies\":true,\"processing\":true,\"marketing\":true}";
+        String responseHtml = mockMvc.perform(get("/browse")
+                        .cookie(new jakarta.servlet.http.Cookie("baibyname_consent", consentJson)))
                 .andExpect(status().isOk())
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
 
-        // Assert: Logged-in users without consent in DB won't see ads
-        // (This is expected behavior - consent must be set in database for logged-in users)
+        assertThat(responseHtml)
+                .doesNotContain("Ad slot not configured")
+                .doesNotContain("ad-slot-empty")
+                .doesNotContain("adsbygoogle");
     }
 }
+

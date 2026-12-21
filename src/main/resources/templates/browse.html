@@ -3,7 +3,10 @@
 <head th:include="layout :: head">
     <title th:text="#{browse.title}">BaibyName - Browse Names</title>
 </head>
-<body>
+<body class="min-h-screen flex flex-col">
+    <!-- Outside #browse-content / the swapped fragment: see the #150 note in browse.html -->
+    <th:block th:insert="~{layout :: navigation}"/>
+
     <main class="flex-grow">
         <!-- The fragment and the HTMX target are the same element, swapped with outerHTML.
              Anything the target contains must also be inside the fragment, or a partial
@@ -371,6 +374,8 @@
             </div>
         </div>
     </main>
+
+    <th:block th:insert="~{layout :: footer}"/>
 
     <!-- HTMX Script Configuration -->
     <script>
