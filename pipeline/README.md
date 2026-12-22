@@ -12,12 +12,12 @@ pipeline/
 │   ├── __init__.py
 │   ├── fetch.py            # Fetch USA (SSA) source data
 │   ├── fetch_ons.py        # Fetch England and Wales (ONS) workbook
-│   ├── fetch_scb.py        # Fetch Sweden (SCB) workbook
+│   ├── fetch_scb.py        # Fetch Sweden (SCB) PxWeb table
 │   ├── fetch_ssb.py        # Fetch Norway (SSB) series
 │   ├── fetch_dst.py        # Fetch Denmark (DST) HTML files
 │   ├── normalize.py        # SSA text files  -> canonical CSV
 │   ├── normalize_ons.py    # ONS xlsx        -> canonical CSV
-│   ├── normalize_scb.py    # SCB xlsx        -> canonical CSV
+│   ├── normalize_scb.py    # SCB PxWeb json   -> canonical CSV
 │   ├── normalize_ssb.py    # SSB json-stat2  -> canonical CSV
 │   ├── normalize_dst.py    # DST HTML        -> canonical CSV
 │   ├── select_names.py     # Choose the most common names for descriptions
@@ -101,49 +101,54 @@ skipping the network attempt entirely.
 
 ### Sweden (SCB) Importer
 
-Source: Statistics Sweden's published newborn-name workbook, downloaded directly — no
-API, no manual step:
+Source: Statistics Sweden's PxWeb table **BE0001Nyfodda**, *"Nyfödda, tilltalsnamn
+efter namngivningsår och kön. År 1998 - 2022"*, over the PxWeb API:
 
 ```
-https://www.scb.se/hitta-statistik/statistik-efter-amne/befolkning-och-levnadsforhallanden/ovrigt/namnstatistik/pong/tabell-och-diagram/nyfodda--efter-namngivningsar-och-tilltalsnamn-topp-100-uppdateras-ej/namn--nyfodda-flickor-och-pojkar-19982021/
+https://api.scb.se/OV0104/v1/doris/sv/ssd/BE/BE0001/BE0001D/BE0001Nyfodda
 ```
 
-That URL returns the `.xlsx` itself (583,657 bytes), not an HTML page.
+Licence **CC0** (https://www.scb.se/vara-tjanster/oppna-data/). Credit "Källa: SCB" anyway.
 
 ```bash
-python -m pipeline.fetch_scb          # downloads unless a local copy exists
+python -m pipeline.fetch_scb          # GETs the metadata, then POSTs 1,000-name chunks;
+                                      # responses cached under data/scb/raw/pxweb/
 ```
 
-**Coverage and limits** — narrower than the SSA data, by the source's own design:
+**Coverage and limits** — every registered spelling, not a top list:
 
 | | |
 |---|---|
-| Years | **1998–2021** only |
-| Depth | **Top 100 per year per sex** (not all names) |
-| Sheets | 49: one `Innehåll` plus `Flickor`/`Pojkar` for each year |
+| Years | **1998–2022** only |
+| Depth | **All names above the threshold**: ≥ 10 bearers per year/sex in 1998–2003 (about 700 names/year), ≥ 2 from 2004 (3,000–5,000 names/year) |
+| Name codes | 13,135 (`Tilltalsnamn`; the code IS the name, e.g. `Oskar`) |
+| Sex | `Kon` 1 = pojkar → Boy, 2 = flickor → Girl |
 
-Because SCB publishes a top-100 list, Swedish coverage is not comparable to the USA's
-full-population data. Do not present them as equivalent.
+**Five things about the API that matter** (all verified against the live endpoint):
 
-**Do not try to use the PxWeb API for this table.** Every path returns `400`, on both the
-Swedish and English endpoints, for GET and POST alike:
+1. **The name list must come from the metadata.** GET the table URL: the `Tilltalsnamn`
+   variable lists every code. One unknown name in a POST fails the whole request (400).
+2. **No `*` in the item filters.** Each dimension needs an explicit list; `"*"` is a 400.
+3. **Suppressed cells.** Below the threshold a cell is `..`; in json-stat2 it arrives as
+   `null`. Skip them — never store them as 0.
+4. **Spellings are separate**: Oscar and Oskar, Mohamed and Mohammed are distinct names
+   ("Ingen namnsammanlagning"), unlike the old top-100 workbook. å, ä and ö pass through
+   unchanged (json-stat2 is UTF-8; the CSV format would be Windows-1252).
+5. **It is slow.** A 1,000-name chunk (both sexes, 25 years) takes about 2.5 minutes;
+   2,900-name chunks hang for minutes. The fetch does one chunk at a time with a 3.5 s
+   pause (the API allows 30 calls per 10 s) and skips chunks already on disk.
 
-```
-/ssd/BE/BE0001/BE0001D                        400
-/ssd/START/BE/BE0001/BE0001D                  400
-/ssd/.../BE0001D/BE0001Nyfodda  (GET & POST)  400
-statistikdatabasen.scb.se/pxweb/api/v1/sv/ssd 500
-```
+**SCB has stopped the name statistics**: 2022 is the last year. Children born 2021
+onwards are in Skatteverket's statistics portal (an interactive Qlik app, no export or
+API found). If an export or API ever turns up, that is where a follow-up would come from.
 
-Sibling levels return 200, so this is a fault on SCB's side rather than a wrong URL. The
-table exists in the web UI at `START__BE__BE0001__BE0001D/BE0001Nyfodda`; the workbook
-above is the supported way to obtain it programmatically.
+Ranks are not in the source; the normalizer computes them per year and sex from the
+counts, ties sharing a rank, as for Norway.
 
-**Sheet layout** is irregular and the parser accounts for it: headers sit on row 11, data
-starts on row 14, Swedish and English name lists run side by side, and the column count
-varies by year range (9, 10, 11, 12 or 13+). Ranks repeat where names tie, and SCB keeps
-all names tied at the cutoff — so twelve year/sex groups contain 101 or 102 rows rather
-than exactly 100.
+The old top-100 workbook ("Namn – nyfödda flickor och pojkar 1998–2021", marked
+"uppdateras ej") is no longer used: it held only 363 distinct names and stopped in
+2021, so any category filter returned almost nothing and "Common lately" was always
+empty. The parser was removed with it.
 
 ### Norway (SSB) Importer
 
@@ -205,8 +210,8 @@ Using the wrong suffix returns an empty page.
 | Depth | **Top 25** per year/sex (1985-1992), **top 50** per year/sex (1993-2025) |
 | Total rows | **3,700** (41 years × 90.2 avg/year) |
 
-For comparison: USA all names from 1880, Norway 1,969 names from 1945, Sweden top-100 from
-1998. DST's top-50 limitation is the source's design, not an importer constraint.
+For comparison: USA all names from 1880, Norway 1,969 names from 1945 (the source lists
+only names with 200+ bearers), Sweden every registered spelling from 1998. DST's top-50 limitation is the source's design, not an importer constraint.
 
 **Parsing notes:**
 - Two tables per year: `<caption>Pigenavne</caption>` (girls) and
@@ -223,9 +228,9 @@ Convert raw data to the canonical format (`name, country, sex, year, count, rank
 # USA (SSA) — plain-text yearly files
 python -m pipeline.normalize --input-dir data/ssa/raw --output data/output/names_canonical.csv
 
-# Sweden (SCB) — Excel workbook, so a separate normalizer
+# Sweden (SCB) — one cached PxWeb chunk response per 1,000 names
 python -m pipeline.normalize_scb \
-    --input-file data/scb/raw/scb-nyfodda-1998-2021.xlsx \
+    --input-dir data/scb/raw/pxweb \
     --output data/output/scb_canonical.csv
 
 # Norway (SSB) — json-stat2 payload
@@ -322,28 +327,36 @@ After loading all 146 years into the database:
 
 ### Sweden (SCB) row counts
 
-From the real workbook (`scb-nyfodda-1998-2021.xlsx`, 583,657 bytes):
+From the full BE0001Nyfodda table (14 cached chunk responses + metadata, about 11 MB;
+the fetch takes ~35 minutes at one 1,000-name chunk every ~2.5 minutes):
 
 | | |
 |---|---|
-| Rows in canonical CSV | **4,814** |
-| Distinct names | **363** |
-| Year range | 1998 – 2021 |
-| Year/sex groups | 48 (24 years x 2) |
+| Rows in canonical CSV | **85,058** |
+| Distinct names | **12,842** (of 13,135 codes; 293 never reached the threshold) |
+| Year range | 1998 – 2022 |
+| Split | Girl 7,000 names / Boy 6,311 names |
 
-4,814 rather than 4,800 because SCB keeps every name tied at the cutoff: 36 groups hold
-exactly 100 rows, 10 hold 101, and 2 hold 102.
+The table covers 13,135 codes x 2 sexes x 25 years = 656,750 cells; 571,692 of them are
+suppressed (`..` / null) because the name was below the threshold that year.
 
-Spot check against the loaded database for 2021 — these match SCB's own published
-headline that Alice and Noah were the most popular names that year:
+Spot checks (count, rank in that year):
 
-| name | sex | count | rank |
+| name | sex | 1998 | 2022 |
 |---|---|---|---|
-| Noah | Boy | 745 | 1 |
-| Alice | Girl | 706 | 1 |
-| William | Boy | 726 | 2 |
-| Elsa | Girl | 652 | 6 |
-| Astrid | Girl | 596 | 9 |
+| Oskar | Boy | 545, rank 22 | 165, rank 74 |
+| Oscar | Boy | 639, rank 16 | 322, rank 33 |
+| Gustaf | Boy | 155, rank 70 | 27, rank 308 |
+| Olof | Boy | 76, rank 99 | 73, rank 141 |
+| Estelle | Girl | — (below threshold) | 74, rank 136 |
+| Astrid | Girl | 101, rank 94 | 603, rank 1 |
+| Noah | Boy | 54, rank 121 | 624, rank 4 |
+
+All 363 names of the old top-100 workbook are present in the new source. Ranks differ
+from the workbook's for the same year because the workbook counted a name once per
+spelling ("Ingen namnsammanlagning" was introduced later): the workbook put Lucas at
+5 in 2021, the per-spelling table puts it at 23. The top names are the same (Simon,
+Anton, Alexander for boys; Astrid, Alma, Ella for girls in 2022).
 
 ### Idempotency Verification
 
@@ -360,7 +373,8 @@ Running each load twice with the same data produces:
 | England and Wales (ONS) | First | 363,707 | 0 | 363,707 |
 | England and Wales (ONS) | Second | 0 | 363,707 | 363,707 |
 
-Re-running does not duplicate rows.
+Re-running does not duplicate rows. (The Sweden row is from the retired top-100 workbook;
+the PxWeb table has 85,058 rows.)
 
 ### Norway (SSB) row counts
 
@@ -444,7 +458,7 @@ name,country,sex,year,count,rank
 | Code | Country | Data Source |
 |------|---------|-------------|
 | US | USA | SSA (Social Security Administration), 1880-2025, all names |
-| SE | Sweden | SCB (Statistics Sweden), 1998-2021, top 100/year/sex |
+| SE | Sweden | SCB (Statistics Sweden) PxWeb BE0001Nyfodda, 1998-2022, all names above the threshold |
 | NO | Norway | SSB (Statistics Norway), 1945-2025, 1,969 names |
 | DK | Denmark | DST (Statistics Denmark), 1985-2025, top 25 then top 50/year/sex |
 | GB | England and Wales | ONS (Office for National Statistics), 1996-2025, all names |
