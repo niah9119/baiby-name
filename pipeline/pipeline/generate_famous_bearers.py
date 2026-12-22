@@ -164,6 +164,11 @@ REALM_WORDS = [
     ("DK", ("denmark", "danish")),
 ]
 
+# Titles that are an office, not a personal name: a bearer whose "given name" is one of
+# these is being listed under his job, not his name.
+NOT_NAMES = {"king", "queen", "prince", "princess", "monarch", "sovereign", "consort",
+             "regent", "ruler", "royalty", "emperor", "empress", "khan", "shah", "sultan"}
+
 # Single Latin-script token, capitalised, plausible name length.
 NAME_TOKEN = re.compile(r"^[A-ZÅÄÖÆØÉÈÜ][a-zåäöæøéèü'\-]{1,14}$")
 
@@ -367,7 +372,8 @@ def select_known_names(public_name, given, aliases, universe):
     kept = [g for g in given if g.lower() in pub]
     kept += [a for a in aliases if a.lower() != surname and a.lower() not in {k.lower() for k in kept}]
 
-    return [n for n in OrderedDict.fromkeys(kept) if n in universe]
+    return [n for n in OrderedDict.fromkeys(kept)
+            if n in universe and n.lower() not in NOT_NAMES]
 
 
 def collect(rows, sub, cc, universe, seen):
