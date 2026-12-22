@@ -387,6 +387,20 @@ for i in $(seq 1 "$MAX"); do
       echo "-- NOTE: no mvnw/pytest tool call seen for #$N (fine for docs-only tasks; suspicious for code tasks)"
     fi
 
+    # Destructive Docker commands: the agent may remove only what it created (`-p agent-<issue>`).
+    # A run once deleted the human's demo database (container + volume) to test a fresh volume.
+    docker_cmds=$(grep '^{' "$log" \
+      | jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="tool_use" and .name=="Bash") | .input.command' 2>/dev/null \
+      | grep -E "docker[^|;&]*( rm | rm$|volume rm|prune|down[^|;&]*-v|kill|stop )" \
+      | grep -vE -e "-p agent-$N\b|--project-name[ =]agent-$N\b" || true)
+    if [[ -n "$docker_cmds" ]]; then
+      echo "!"
+      echo "! WARNING: #$N ran Docker commands that remove or stop containers/volumes not under -p agent-$N:"
+      echo "$docker_cmds" | sed 's/^/!    $ /'
+      echo "! Check that the human's containers and volumes still exist (docker ps -a; docker volume ls)."
+      echo "!"
+    fi
+
     # Board status follows the label the agent left behind: handed over for review, or still ours.
     # An issue the agent never finished must go BACK IN THE QUEUE, not sit on 'in-progress'
     # forever -- the picker only takes 'ready-for-agent', so a stranded issue is skipped for

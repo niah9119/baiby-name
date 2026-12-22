@@ -7,6 +7,7 @@ import com.baibyname.dto.CandidateWithMembership;
 import com.baibyname.repository.CountryRepository;
 import com.baibyname.repository.FamousBearerRepository;
 import com.baibyname.repository.GivenNameRepository;
+import com.baibyname.repository.NameFilter;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -15,7 +16,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Year;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -52,7 +52,7 @@ public class BrowseService {
     public static final double SHARE_THRESHOLD = 10.0;  // 10% (percentage value)
 
     static {
-        // The sex filter sums the selected sexes (see GivenNameRepository#findBySexShare).
+        // The sex filter sums the selected sexes (see GivenNameFilterRepositoryImpl).
         // That equals "any selected sex alone reaches the threshold" only up to 50%.
         if (SHARE_THRESHOLD > 50.0) {
             throw new IllegalStateException("SHARE_THRESHOLD must be at most 50%");
@@ -136,45 +136,21 @@ public class BrowseService {
         FilterState state = filterStateService.getState();
         List<Country> countries = resolveCountries(state.getCountries());
 
-        // Every query below orders by name; the plain findAll does not, so give it
-        // the same default sort (unless the caller asked for one) — otherwise the
-        // unfiltered list starts with arbitrary names and order changes between pages.
-        // Callers passing an explicit sort keep it; unpaged requests stay unpaged.
-        if (pageable.isPaged() && pageable.getSort().isUnsorted()) {
-            pageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by("name").ascending());
-        }
-
-        // Get base query results - handle sex filter differently based on country selection
+        // Every filter goes into one query, with the pagination and the count, so the page
+        // and "N found" describe the same set (#151, #171).
+        NameFilter.Popularity popularity = popularity(state.getPopularityFilter());
         Page<GivenName> result;
-
-        if (countries.isEmpty()) {
-            // No countries selected: apply sex filter globally (all countries)
-            if (state.getSexes().isEmpty()) {
-                // No sex filter: return all names
-                if (!state.getSubcategories().isEmpty()) {
-                    // Subcategory filter needs to be applied
-                    result = getNamesWithSubcategoryGlobal(state.getSubcategories(), pageable);
-                } else {
-                    result = givenNameRepository.findAll(pageable);
-                }
-            } else {
-                // Sex filter: the selected sexes make up >= SHARE_THRESHOLD% of the name's births
-                result = givenNameService.findBySexShare(List.of(), state.getSexes(), state.getSubcategories(), pageable);
-            }
+        if (countries.isEmpty() && state.getSexes().isEmpty() && state.getSubcategories().isEmpty()
+                && popularity == NameFilter.Popularity.ANY) {
+            // The filtered query orders by name; plain findAll does not, so give it the same
+            // order (#173) unless the caller asked for a sort. Unpaged requests stay unpaged.
+            Pageable byName = pageable.isPaged() && pageable.getSort().isUnsorted()
+                    ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by("name").ascending())
+                    : pageable;
+            result = givenNameRepository.findAll(byName);
         } else {
-            // Countries selected: apply sex filter per country (intersection semantics)
-            if (state.getSexes().isEmpty()) {
-                // No sex filter: find names known in all selected countries
-                if (!state.getSubcategories().isEmpty()) {
-                    // Subcategory filter needs to be applied
-                    result = givenNameService.findByNameKnownInAllCountries(countries, state.getSubcategories(), pageable);
-                } else {
-                    result = givenNameService.findByNameKnownInAllCountries(countries, pageable);
-                }
-            } else {
-                // Sex filter: same share, counted over the selected countries together
-                result = givenNameService.findBySexShare(countries, state.getSexes(), state.getSubcategories(), pageable);
-            }
+            result = givenNameService.findByFilter(
+                    countries, state.getSexes(), state.getSubcategories(), popularity, pageable);
         }
 
         // Eagerly initialize nameStats for template rendering
@@ -188,69 +164,17 @@ public class BrowseService {
             content.forEach(gn -> gn.setNameStats(statsByGivenName.getOrDefault(gn.getId(), java.util.Set.of())));
         }
 
-        // Apply popularity filter - push into query for correctness
-        String popularityFilter = state.getPopularityFilter();
-        if ("common_lately".equals(popularityFilter)) {
-            result = applyPopularityFilter(result, countries, true);
-        } else if ("uncommon_lately".equals(popularityFilter)) {
-            result = applyPopularityFilter(result, countries, false);
-        }
-
         return result;
     }
 
-    /**
-     * Get names with famous bearers in the given subcategories globally (no sex/country filter).
-     * Used when subcategory filter is applied but no sex or country filter.
-     *
-     * @param subcategories set of subcategories to match
-     * @param pageable pagination parameters
-     * @return page of names that have a famous bearer in one of the subcategories
-     */
-    private Page<GivenName> getNamesWithSubcategoryGlobal(
-            Set<com.baibyname.domain.FamousBearer.Subcategory> subcategories,
-            Pageable pageable) {
-        // The database applies the predicate and the pagination together, so the page and
-        // the total describe the same set by construction. The previous version fetched
-        // every row in given_name (120,909) and filtered in memory, which also touched a
-        // lazy collection outside a session -- see #151.
-        return givenNameRepository.findByFamousBearerSubcategories(subcategories, pageable);
-    }
-
-    /**
-     * Apply popularity filter by pushing it into the query.
-     *
-     * @param page current page of names
-     * @param countries list of countries (for intersection semantics)
-     * @param common true for "common_lately", false for "uncommon_lately"
-     * @return page with popularity filter applied
-     */
-    private Page<GivenName> applyPopularityFilter(Page<GivenName> page, List<Country> countries, boolean common) {
-        int currentYear = Year.now().getValue();
-        int minYear = currentYear - 4;  // last 5 years including current year
-        int countryCount = countries.size();
-
-        if (common) {
-            // For common lately, we need to get names that are both in our current result
-            // AND common lately in all countries
-            long totalCount = givenNameService.countCommonLatelyInAllCountries(countries, currentYear);
-            Set<Long> commonIds = givenNameService.findCommonLatelyInAllCountries(countries, currentYear)
-                    .stream().map(GivenName::getId).collect(java.util.stream.Collectors.toSet());
-            List<GivenName> filteredContent = page.getContent().stream()
-                    .filter(gn -> commonIds.contains(gn.getId()))
-                    .toList();
-            return new PageImpl<>(filteredContent, page.getPageable(), totalCount);
-        } else {
-            // For uncommon lately
-            long totalKnown = givenNameService.countByNameKnownInAllCountries(countries);
-            long totalCount = totalKnown - givenNameService.countCommonLatelyInAllCountries(countries, currentYear);
-            Set<Long> uncommonIds = givenNameService.findUncommonLatelyInCountries(countries, currentYear)
-                    .stream().map(GivenName::getId).collect(java.util.stream.Collectors.toSet());
-            List<GivenName> filteredContent = page.getContent().stream()
-                    .filter(gn -> uncommonIds.contains(gn.getId()))
-                    .toList();
-            return new PageImpl<>(filteredContent, page.getPageable(), totalCount);
+    private static NameFilter.Popularity popularity(String popularityFilter) {
+        if ("common_lately".equals(popularityFilter)) {
+            return NameFilter.Popularity.COMMON_LATELY;
         }
+        if ("uncommon_lately".equals(popularityFilter)) {
+            return NameFilter.Popularity.UNCOMMON_LATELY;
+        }
+        return NameFilter.Popularity.ANY;
     }
 
     /**
