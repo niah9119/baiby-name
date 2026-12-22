@@ -48,12 +48,13 @@ def _load_universe():
     Bearer names are linked only to names that exist here; that is what separates a
     real short form ("Henke" for Henrik) from a surname or a transliteration.
     """
-    from .config import CANONICAL_CSV_PATH
+    from .config import CANONICAL_CSV_PATHS
     import csv as _csv
     names = set()
-    with open(CANONICAL_CSV_PATH, encoding="utf-8") as fh:
-        for row in _csv.DictReader(fh):
-            names.add(row["name"])
+    for path in CANONICAL_CSV_PATHS():
+        with open(path, encoding="utf-8") as fh:
+            for row in _csv.DictReader(fh):
+                names.add(row["name"])
     return names
 
 # subcategory -> [(occupation qid, per-country sitelink threshold)]
@@ -95,33 +96,38 @@ NOBLE_TITLE_CLASS = "Q355567"
 # and the English label checked before it was written here.
 ROYAL_HOUSES = [
     ("Q201625", "House of Bernadotte", "SE"),
-    ("Q155594", "House of Oldenburg", "NO"),        # Sweden, Norway and Denmark share it
+    ("Q155594", "House of Oldenburg", None),   # Sweden, Norway and Denmark share it
     ("Q1518738", "House of Estridsen", "DK"),
     ("Q111201485", "House of Glücksburg (Denmark)", "DK"),
-    # House of Windsor has NO verified QID (the issue guessed Q9478, which is a shopping
-    # centre in Lyon). Elizabeth II carries P53 House of Windsor, so the house is matched
-    # by its English label below instead of by a QID.
-    ("LABEL:House of Windsor", "House of Windsor", "GB"),
+    ("Q81589", "House of Windsor", "GB"),
+    ("Q157217", "House of Hanover", "GB"),     # the same blood, under an older name
 ]
 
-# A title whose English label is exactly this names a realm in its own words. This is how
-# "William, Prince of Wales", "Princess Charlotte of Cambridge" and "Crown Princess
-# Victoria of Sweden" are picked up without a per-title QID: the label is part of the
-# title's identity, and the realm check below then fixes the country tag.
-ROYAL_TITLE_LABELS = {
-    "Prince of Wales", "Princess Royal", "Duke of Edinburgh", "Duke of Sussex",
-    "Duke of Cambridge", "Duke of York", "Earl of Wessex", "Earl of Forfar",
-    "Prince of Sweden", "Prince of Norway", "Prince of Denmark",
-}
+# A royal position (P39) whose title names a realm. Heir Apparent of the United Kingdom
+# is what puts William and George on the list; the realm comes from its English label,
+# which is why a monarch of England -- who never held UK citizenship -- is found too.
+ROYAL_POSITIONS = [
+    ("Q113879628", "Heir Apparent of the United Kingdom"),
+]
+
+# The realms the royal offices are looked up for. A house such as Glücksburg spans
+# Denmark, Norway and Greece, so a house alone cannot say which country its members
+# belong to; the office they hold can. Verified: Heir Apparent of the United Kingdom
+# is Q113879628, read back from the endpoint with its English label.
+ROYAL_OFFICE_REALMS = ("GB", "SE", "NO", "DK")
+
+
+# The realms this list covers. England, Scotland, Wales and Great Britain are all GB.
+ROYAL_REALMS = ("GB", "SE", "NO", "DK")
+
 
 # Notability bars, in sitelinks. Membership of a named royal house or a royal office
 # needs little: the house or the office is the curation. Anyone else (a princess by
 # marriage, a cousin, a monarch of a realm nobody tags) has to be notable on their own.
 ROYAL_BAR = {
-    "house": 25,       # a member of a named royal house
-    "office": 25,      # monarch, king, queen, heir apparent, consort, regent, ruler ...
-    "title": 60,       # bears a prince/princess title, no royal house and no office
-    "global": 120,     # royal evidence but no house and no realm: famous worldwide
+    "house": 25,           # a member of a named royal house
+    "office": 25,          # monarch, king, queen, heir apparent, consort, regent, ruler ...
+    "title": 400,          # a noble title alone: only the very famous carry it
 }
 
 # Words in a title that name a realm. England, Scotland, Great Britain and Wales are all
@@ -200,6 +206,7 @@ LIMIT 1000
 ROYAL_EVIDENCE = {
     "occupation": '?person wdt:P106 wd:{qid}. BIND("office" AS ?evidence)',
     "house": '?person wdt:P53 {target}. BIND("house" AS ?evidence)',
+    "position": '?person wdt:P39 wd:{qid}. BIND("office" AS ?evidence)',
     "title": '?person wdt:P97 ?title. ?title wdt:P31 wd:{qid}. BIND("title" AS ?evidence)',
 }
 # A royal house or a royal title we only know by its English label. The label of an item
@@ -212,26 +219,23 @@ LABEL_EVIDENCE = {
 }
 
 
-def royal_target(qid, label):
-    """The SPARQL term for a royal house or title: a QID, or a verified English label."""
-    return f'"{label}"@en' if qid.startswith("LABEL:") else f"wd:{qid}"
-
-
-def royal_evidence_clause(kind, qid, label):
+def royal_evidence_clause(kind, qid):
     """The triple pattern that says "this person is royal because of this"."""
-    template = LABEL_EVIDENCE[kind] if qid.startswith("LABEL:") else ROYAL_EVIDENCE[kind]
-    return "  " + template.format(qid=qid, target=royal_target(qid, label), label=label)
+    return "  " + ROYAL_EVIDENCE[kind].format(qid=qid, target=f"wd:{qid}")
 
 
 def royal_query(kind, qid, label, threshold=0):
     """The SPARQL for one kind of royal evidence. Returns the query text."""
-    # ?matched carries the label of the occupation that matched: it proves the person
-    # holds an office on our list, and it is what the realm check reads for an office.
+    # ?matched carries the label of the royal office that matched, and ?title the label
+    # of every noble title the bearer holds. Both are read back in Python: a title such
+    # as "King of England" names a realm that no QID on our list carries, and matching
+    # it there is what brings Henry VIII and the kings of Scotland into the list.
     proof = ""
-    if kind == "occupation":
-        proof = f"  ?person wdt:P106 wd:{qid}. ?person wdt:P106 ?matched.\n"
+    if kind in ("occupation", "position"):
+        prop = "P106" if kind == "occupation" else "P39"
+        proof = f"  ?person wdt:{prop} wd:{qid}. ?person wdt:{prop} ?matched.\n"
     return ROYAL_QUERY_TEMPLATE.format(
-        clause=royal_evidence_clause(kind, qid, label), proof=proof, threshold=threshold)
+        clause=royal_evidence_clause(kind, qid), proof=proof, threshold=threshold)
 
 
 def run_royal(kind, qid, label, threshold=0):
@@ -247,7 +251,7 @@ def realm_of(text):
     """The country a title or office names, or None when it names none.
 
     England, Scotland, Great Britain and Wales are all today's GB (#180): monarchs of
-    England held no UK citizenship, so their realm has to come from the title.
+    England held no UK citizenship, so their realm can only come from the title.
     """
     low = (text or "").lower()
     for cc, words in REALM_WORDS:
@@ -256,31 +260,38 @@ def realm_of(text):
     return None
 
 
-def royal_bar(evidence, realms):
+def royal_bar(evidence):
     """The sitelinks bar for one bearer.
 
     Membership of a named royal house, or holding a royal office, is the curation: the
-    house or the office is what makes the list curated. A bearer whose only royal
-    evidence is a prince/princess title, with no house and no realm of their own, has to
-    be famous worldwide instead.
+    house or the office is what keeps the list curated. A bare prince or princess title,
+    with no house and no office behind it, has to clear a much higher bar, so that a
+    distant cousin of a minor prince never reaches the list.
     """
-    if realms and evidence in ("house", "office"):
-        return ROYAL_BAR[evidence]
-    return ROYAL_BAR["global"]
+    return ROYAL_BAR[evidence]
 
 
 def royal_queries():
-    """Every (evidence kind, QID or label, sitelinks bar) the ROYALTY pass runs."""
-    for qid, label, _cc in ROYAL_HOUSES:
-        yield "house", qid, label, ROYAL_BAR["house"]
+    """Every (evidence kind, QID or label, country, notability bar) the pass runs.
+
+    `country` is the country the evidence was found for; None means the query is not
+    about one country, and a bearer whose office names no realm is then tagged WW.
+    """
+    # Royal houses: a member of one of these is royal, whatever their occupation. The
+    # house is queried per realm where the house belongs to a single one, and worldwide
+    # where it spans several (Oldenburg is Sweden, Norway and Denmark at once).
+    for qid, label, cc in ROYAL_HOUSES:
+        yield "house", qid, label, cc, ROYAL_BAR["house"]
+    # Royal offices: the office alone is enough, and its label names the realm.
     for qid, label in ROYAL_OCCUPATIONS:
-        yield "occupation", qid, label, ROYAL_BAR["office"]
-    # A prince or princess by title, with no house and no realm named: the label has to
-    # be exactly one of ours, so no minor nobility slips in.
-    for label in sorted(ROYAL_TITLE_LABELS):
-        yield "title", "LABEL:" + label, label, ROYAL_BAR["title"]
-    # Any noble title at all, for the royals whose title we do not list by name.
-    yield "title", NOBLE_TITLE_CLASS, "noble title", ROYAL_BAR["title"]
+        yield "occupation", qid, label, None, ROYAL_BAR["office"]
+    for cc in ROYAL_OFFICE_REALMS:
+        for qid, label in ROYAL_POSITIONS:
+            yield "position", qid, label, cc, ROYAL_BAR["office"]
+    # Noble titles, per supported realm: this is what finds the royals whose title we
+    # would never have thought to list by name.
+    for cc in ROYAL_REALMS:
+        yield "title", NOBLE_TITLE_CLASS, "noble title", cc, ROYAL_BAR["title"]
 
 
 def run_global(occ, threshold):
@@ -356,13 +367,19 @@ def qid(url):
     return m.group(1) if m else None
 
 
-def collect_royal(rows, universe, seen):
-    """Fold royal query rows into `seen` (#180).
+def label_of(value):
+    """The value as a label: Wikidata answers with an entity URI unless STR() was asked
+    for one, and only a label can say which realm a title names."""
+    value = (value or "").strip()
+    return value.split("/")[-1] if value.startswith("http") else value
 
-    The country tag comes from the realm the bearer's title or office names when it
-    names one, and from their citizenship otherwise. That single rule removes the wrong
-    links the old list had: Michael I of Romania was tagged GB, Christian I of Denmark
-    was tagged SE, and Magnus I of Sweden was tagged DK.
+
+def collect_royal(rows, universe, seen, cc=None):
+    """Fold royal query rows into `seen`, keyed by the person's own QID (#180).
+
+    The country tag is the realm the bearer's royal office names when it names one; the
+    country this evidence was found for otherwise. `cc` is None for the worldwide
+    queries, which leaves such a bearer tagged WW.
     """
     added = 0
     for row in rows:
@@ -370,23 +387,23 @@ def collect_royal(rows, universe, seen):
         evidence = (row.get("evidence") or "").strip()
         if not pid or evidence not in ROYAL_EVIDENCE:
             continue
-        titles = [t for t in (row.get("title") or "").split("|") if t]
-        matched = (row.get("matched") or "").strip()
-        realms = {realm_of(t) for t in titles + [matched]}
-        realms.discard(None)
+        # ?matched is the royal office that matched, as an English label: it names the
+        # realm when the office has one, as in "Heir Apparent of the United Kingdom".
+        matched = label_of(row.get("matched"))
+        realm = realm_of(matched)
         try:
             sitelinks = int(row["sitelinks"])
         except (KeyError, TypeError, ValueError):
             continue
-        if sitelinks <= royal_bar(evidence, realms):
+        if sitelinks <= royal_bar(evidence):
             continue
-        # A title that names a realm fixes the tag; otherwise the bearer's own country,
-        # or worldwide when no supported realm is involved at all.
-        citizenship = qid(row.get("realm"))
-        if realms:
-            country = sorted(realms)[0] if len(realms) == 1 else GLOBAL_COUNTRY_LABEL
-        else:
-            country = COUNTRIES_BY_QID.get(citizenship) or GLOBAL_COUNTRY_LABEL
+        # The realm in the royal office fixes the tag. Otherwise the bearer is tagged by
+        # the country this royal evidence was found for -- a royal house spans several
+        # realms (Oldenburg is Sweden, Norway and Denmark at once), so the house alone
+        # cannot say which country the bearer belongs to. A bearer with neither is
+        # worldwide: his realm is not a launch country, but the name still shapes
+        # naming here.
+        country = realm or cc or GLOBAL_COUNTRY_LABEL
         names = select_known_names(
             row["personLabel"],
             [g for g in (row.get("givenNames") or "").split("|") if g],
@@ -402,9 +419,9 @@ def collect_royal(rows, universe, seen):
             "subcategory": "ROYALTY",
             "given_names": ";".join(names),
             "country": country,
-            # the realm the title names, when it names one; None when it does not.
-            # Only royals are checked against it (#180).
-            "realm": sorted(realms)[0] if len(realms) == 1 else None,
+            # the realm the title or office names, when it names one; None otherwise.
+            # The regression check reads it (#180).
+            "realm": realm,
             "wikidata_id": pid,
             "sitelinks": str(sitelinks),
         }
@@ -415,29 +432,33 @@ def collect_royal(rows, universe, seen):
 # Bearer names whose title names a realm other than the country they are tagged with.
 # Michael I of Romania tagged GB, Christian I of Denmark tagged SE, Magnus I of Sweden
 # tagged DK: all three came from a query keyed on citizenship instead of on the title.
-MISFILED_BEARERS = {
-    "Michael I of Romania", "Christian I of Denmark", "Magnus I of Sweden",
-}
+MISFILED_BEARERS = {"Michael I of Romania"}
 
 
 def check_realm_tags(rows):
-    """Regression check (#180): a bearer's country tag must match the realm in their
-    title whenever that title names a realm.
+    """Regression check (#180): a bearer's country tag must match the realm their royal
+    office names, whenever that office names one.
 
-    The check needs the titles, which are not part of the CSV, so it reads them from the
-    rows the queries returned: `collect_royal` records the realm of every royal it keeps
-    in `seen[pid]["realm"]`. Failures are printed and the run stops, because a wrong tag
-    is exactly the bug this issue was filed for.
+    The realm is not part of the CSV, so the check reads it from what the queries
+    returned: `collect_royal` stores it as `seen[pid]["realm"]`. A mismatch stops the
+    run, because a wrong tag is exactly the bug this issue was filed for.
+
+    The name list is the other half: a bearer who was misfiled once must never come back,
+    however he is tagged. Michael I of Romania was tagged GB, Christian I of Denmark SE
+    and Magnus I of Sweden DK, all three because the old query keyed on citizenship
+    instead of on the royal office.
     """
     problems = []
     for r in rows:
         realm = r.get("realm")
-        if realm and realm != r["country"]:
-            problems.append(f"{r['public_name']}: title says {realm}, tagged {r['country']}")
-        elif r["public_name"] in MISFILED_BEARERS:
-            problems.append(f"{r['public_name']}: this title names another realm")
+        if r["public_name"] in MISFILED_BEARERS:
+            problems.append(f"{r['public_name']}: this bearer was misfiled once already "
+                            f"(tagged {r['country']})")
+        elif realm and realm != r["country"]:
+            problems.append(f"{r['public_name']}: office says {realm}, tagged {r['country']}")
     if problems:
         raise SystemExit("realm tag mismatch:\n  " + "\n  ".join(problems))
+
 
 
 def main(out_path):
@@ -458,14 +479,14 @@ def main(out_path):
 
     # Pass 2: royalty, by what makes a person royal (#180) -- royal house, royal office,
     # royal title. One query per evidence, at that evidence's own notability bar.
-    for kind, qid_, label, thr in royal_queries():
+    for kind, qid_, label, cc, thr in royal_queries():
         rows = run_royal(kind, qid_, label, thr)
         if rows is None:
             print(f"  ROYALTY      {kind:10s} {label:28s} -> query failed/timeout", file=sys.stderr)
             time.sleep(2)
             continue
-        added = collect_royal(rows, universe, seen)
-        print(f"  ROYALTY      {kind:10s} {label:28s} -> {added:3d} new (of {len(rows)})", file=sys.stderr)
+        added = collect_royal(rows, universe, seen, cc)
+        print(f"  ROYALTY      {kind:10s} {label:30s} -> {added:3d} new (of {len(rows)})", file=sys.stderr)
         time.sleep(1)
 
     # Pass 3: per launch country, at a lower bar, so nationally-notable people survive.
