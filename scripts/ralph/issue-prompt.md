@@ -104,6 +104,18 @@ say in your PR comment which point each change answers.
 - CLEAN UP anything you start. If you launch the app (`spring-boot:run`, `java -jar`) or
   containers (`docker compose up`) to check something, stop them again before you finish —
   never leave a server holding port 8080 or a database container running.
+  "Clean up" means stopping and removing ONLY what you started in this run.
+
+- NEVER remove, stop, recreate or prune Docker containers, volumes, networks or images that
+  you did not create in this run. Other containers on this machine hold the human's data
+  (e.g. `baiby-name-postgres` with volume `baiby-name_postgres_data`: millions of loaded rows
+  that take a long time to rebuild) and the local model server. A night run once deleted that
+  database to test "a fresh volume". Forbidden: `docker rm`, `docker volume rm`,
+  `docker compose down -v`, `docker system/volume/container prune` on anything not yours.
+  To test against a fresh database, start your OWN under a throwaway project name and remove
+  only that: `docker compose -p agent-<issue> up -d` ... `docker compose -p agent-<issue> down -v`.
+  If port 5432 is taken, map yours to another port (Testcontainers does this for you)
+  instead of stopping the container that holds it.
 
 - NEVER make a test conditional, skipped, or disabled to get a green build
   (no @Disabled, no @EnabledIf..., no pytest.skip, no skipif on a missing env var).
