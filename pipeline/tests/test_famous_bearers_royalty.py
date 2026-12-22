@@ -159,6 +159,17 @@ def test_a_bearer_whose_names_are_all_outside_the_universe_is_dropped():
     assert seen == {}
 
 
+def test_a_bearer_of_a_realm_we_do_not_tag_is_worldwide_not_gb():
+    """The regression this issue was filed for, in one bearer: Michael I of Romania was
+    tagged GB because the old query keyed on citizenship. His own title says Romania,
+    which is no launch country, so he is worldwide -- and never GB."""
+    seen = {}
+    rows = [row(person="http://www.wikidata.org/entity/Q6", personLabel="Michael I of Romania",
+                givenNames="Michael", titles="King of Romania", sitelinks="800")]
+    gfb.collect_royal(rows, {"Michael"}, seen, cc="GB")
+    assert [b["country"] for b in seen.values()] == ["WW"]
+
+
 def test_the_wrong_links_are_never_reproduced():
     """A title naming another realm wins over the country the query was run for: Michael I
     of Romania was tagged GB, Christian I of Denmark SE and Magnus I of Sweden DK, all
