@@ -230,7 +230,7 @@ python -m pipeline.normalize --input-dir data/ssa/raw --output data/output/names
 
 # Sweden (SCB) — one cached PxWeb chunk response per 1,000 names
 python -m pipeline.normalize_scb \
-    --input-dir data/scb/raw/pxweb \
+    --input-dir "$SCB_DATA_DIR"/pxweb \
     --output data/output/scb_canonical.csv
 
 # Norway (SSB) — json-stat2 payload
