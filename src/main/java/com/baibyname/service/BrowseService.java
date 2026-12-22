@@ -10,7 +10,9 @@ import com.baibyname.repository.GivenNameRepository;
 import com.baibyname.repository.NameFilter;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -140,7 +142,12 @@ public class BrowseService {
         Page<GivenName> result;
         if (countries.isEmpty() && state.getSexes().isEmpty() && state.getSubcategories().isEmpty()
                 && popularity == NameFilter.Popularity.ANY) {
-            result = givenNameRepository.findAll(pageable);
+            // The filtered query orders by name; plain findAll does not, so give it the same
+            // order (#173) unless the caller asked for a sort. Unpaged requests stay unpaged.
+            Pageable byName = pageable.isPaged() && pageable.getSort().isUnsorted()
+                    ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by("name").ascending())
+                    : pageable;
+            result = givenNameRepository.findAll(byName);
         } else {
             result = givenNameService.findByFilter(
                     countries, state.getSexes(), state.getSubcategories(), popularity, pageable);

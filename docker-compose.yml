@@ -9,8 +9,10 @@ services:
     ports:
       - "5432:5432"
     volumes:
+      # Only the data volume: Flyway (run by the app on startup) is the sole
+      # owner of the schema. Mounting db/migration into /docker-entrypoint-initdb.d
+      # would run V10__… before V1__… (alphabetical order) and fail on an empty volume.
       - postgres_data:/var/lib/postgresql/data
-      - ./src/main/resources/db/migration:/docker-entrypoint-initdb.d
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U baibyname -d baibyname"]
       interval: 10s

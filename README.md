@@ -1,6 +1,22 @@
 
 # BaibyName
 
+## Running locally
+
+Start the database and the app:
+
+```bash
+docker compose up -d   # Postgres on localhost:5432
+./mvnw spring-boot:run
+```
+
+The app creates the database schema on first start: Flyway (run by Spring Boot
+on startup) applies every migration under `src/main/resources/db/migration` in
+order. Flyway is the sole owner of the schema, so the compose file mounts only
+the data volume — do not mount the migrations into Postgres'
+`/docker-entrypoint-initdb.d`, which would run them in alphabetical order
+(`V10__…` before `V1__…`) and fail on an empty volume.
+
 ## System description
 
 BaibyName is a system that will help a user in selecting a name for his/her baby.

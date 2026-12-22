@@ -36,6 +36,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.time.OffsetDateTime;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -430,6 +432,54 @@ class BrowseControllerTest {
                 .param("pageSize", "10"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("browse"));
+    }
+
+    @Test
+    void unfilteredBrowseListIsOrderedByNameAndPagesContinue() throws Exception {
+        // Setup: names whose alphabetical order differs from insertion order,
+        // with no filters applied (the plain findAll path in BrowseService).
+        String[] names = {"Kearon", "Harald", "Stan", "Ada", "Elsa", "Marie", "Nils", "Olle", "Pia", "Rut",
+                "Sven", "Tove", "Ulla"};
+        for (String name : names) {
+            GivenName givenName = new GivenName();
+            givenName.setName("Uo" + name);
+            givenName.setCreatedAt(OffsetDateTime.now());
+            givenNameRepository.save(givenName);
+        }
+
+        // Act: first page, then the page after it
+        List<String> page1 = candidateNamesOnPage(0);
+        List<String> page2 = candidateNamesOnPage(1);
+
+        // Assert: page 1 is in name order, page 2 continues where page 1 stopped
+        assertThat(page1).hasSize(10);
+        assertThat(page1).isSorted();
+        assertThat(page1).startsWith("UoAda", "UoElsa", "UoHarald");
+        assertThat(page1).endsWith("UoStan");
+        assertThat(page2).hasSize(3);
+        assertThat(page2).isSorted();
+        assertThat(page2).startsWith("UoSven", "UoTove", "UoUlla");
+        assertThat(page1).doesNotContainAnyElementsOf(page2);
+        assertThat(java.util.stream.Stream.concat(page1.stream(), page2.stream()))
+                .containsExactlyInAnyOrder(java.util.Arrays.stream(names).map(n -> "Uo" + n).toArray(String[]::new));
+    }
+
+    /**
+     * Renders the candidate-list fragment for one page of the unfiltered browse
+     * list and returns the candidate names in rendered order.
+     */
+    private List<String> candidateNamesOnPage(int page) throws Exception {
+        String html = mockMvc.perform(get("/browse/page")
+                        .param("page", String.valueOf(page))
+                        .param("pageSize", "10"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        Matcher matcher = Pattern.compile("data-orig=\"([^\"]*)\"").matcher(html);
+        List<String> names = new java.util.ArrayList<>();
+        while (matcher.find()) {
+            names.add(matcher.group(1));
+        }
+        return names;
     }
 
     @Test
