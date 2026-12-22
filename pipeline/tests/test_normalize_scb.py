@@ -1,143 +1,170 @@
-"""Tests for the SCB (Sweden) workbook normalizer.
+"""Tests for the Sweden (SCB) PxWeb normalizer.
 
-The real SCB workbook puts headers on row 11 and data from row 14, with the
-Swedish and English name lists side by side and a column layout that changes
-between year ranges. These tests build synthetic sheets with that shape so the
-parsing rules are exercised without needing the 583 KB source file.
+The recorded response in this file has the shape of a real BE0001Nyfodda chunk:
+both sexes, two years, a suppressed cell (null in json-stat2), names with å/ä/ö,
+and a tie in the counts. Ranks must come out per year and sex with ties sharing
+a rank, and the suppressed cell must not become a row.
 """
 
-import openpyxl
+import json
+
+import pandas as pd
 import pytest
 
 from pipeline.normalize_scb import (
-    _extract_year_from_sheet_name,
-    _get_column_indices,
-    _is_boys_sheet,
-    _is_girls_sheet,
-    _normalize_scb_sheet,
-    normalize_scb_excel,
+    _is_count,
+    _records_from_payload,
+    _sex_from_code,
+    normalize_scb_dataset,
+    normalize_to_csv,
 )
 
+NAME_DIMENSION = "Tilltalsnamn"
+SEX_DIMENSION = "Kon"
+COUNT_CODE = "000004F5"
+YEAR_DIMENSION = "Tid"
 
-HEADER_ROW = 11
-DATA_START_ROW = 14
-
-
-def _build_sheet(wb, title, rows, num_cols=9, name_col=1, count_col=2):
-    """Create a sheet shaped like SCB's: headers on row 11, data from row 14.
-
-    `rows` is a list of (rank, name, count) written into the Swedish columns.
-    """
-    ws = wb.create_sheet(title)
-    for c in range(1, num_cols + 1):
-        ws.cell(row=HEADER_ROW, column=c, value=f"h{c}")
-    for offset, (rank, name, count) in enumerate(rows):
-        r = DATA_START_ROW + offset
-        ws.cell(row=r, column=1, value=rank)
-        ws.cell(row=r, column=name_col + 1, value=name)
-        ws.cell(row=r, column=count_col + 1, value=count)
-    return ws
+YEARS = ["1998", "2022"]
 
 
-class TestSheetNaming:
-    def test_girls_sheet_recognised(self):
-        assert _is_girls_sheet("Flickor 1998")
-        assert not _is_boys_sheet("Flickor 1998")
-
-    def test_boys_sheet_recognised(self):
-        assert _is_boys_sheet("Pojkar 2021")
-        assert not _is_girls_sheet("Pojkar 2021")
-
-    def test_contents_sheet_is_neither(self):
-        assert not _is_girls_sheet("Innehåll")
-        assert not _is_boys_sheet("Innehåll")
-
-    def test_year_extracted(self):
-        assert _extract_year_from_sheet_name("Flickor 1998") == 1998
-        assert _extract_year_from_sheet_name("Pojkar 2021") == 2021
-
-    def test_year_missing_for_non_data_sheet(self):
-        assert _extract_year_from_sheet_name("Innehåll") is None
-
-
-class TestColumnLayout:
-    """The workbook changes layout across year ranges; each must map correctly."""
-
-    @pytest.mark.parametrize(
-        "num_cols,expected_name,expected_count",
-        [(9, 1, 2), (10, 1, 2), (11, 2, 3), (12, 2, 3), (13, 2, 3)],
-    )
-    def test_known_layouts(self, num_cols, expected_name, expected_count):
-        name_col, count_col, _, _ = _get_column_indices(num_cols)
-        assert (name_col, count_col) == (expected_name, expected_count)
-
-    def test_unknown_layout_raises(self):
-        with pytest.raises(ValueError):
-            _get_column_indices(3)
+def _payload(counts):
+    """A json-stat2 chunk body; `counts` maps (name, kon, year) -> value."""
+    names = sorted({name for name, _, _ in counts})
+    sexes = ["1", "2"]
+    flat = []
+    for name in names:
+        for kon in sexes:
+            for year in YEARS:
+                flat.append(counts.get((name, kon, year)))
+    return {
+        "id": [NAME_DIMENSION, SEX_DIMENSION, COUNT_CODE, YEAR_DIMENSION],
+        "size": [len(names), len(sexes), 1, len(YEARS)],
+        "value": flat,
+        "dimension": {
+            NAME_DIMENSION: {
+                "category": {
+                    "index": {n: i for i, n in enumerate(names)},
+                    "label": {n: n for n in names},
+                }
+            },
+            SEX_DIMENSION: {"category": {"index": {"1": 0, "2": 1}}},
+            COUNT_CODE: {"category": {"index": {"000004F5": 0}}},
+            YEAR_DIMENSION: {"category": {"index": {y: i for i, y in enumerate(YEARS)}}},
+        },
+    }
 
 
-class TestSheetNormalization:
-    def test_extracts_canonical_records(self):
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(1, "Alice", 706), (2, "Maja", 690)])
+def _write_chunks(tmp_path, *payloads):
+    paths = []
+    for i, payload in enumerate(payloads):
+        path = tmp_path / f"chunk-{i:03d}.json"
+        path.write_text(json.dumps(payload, ensure_ascii=False))
+        paths.append(path)
+    return paths
 
-        records = _normalize_scb_sheet(ws)
 
+class TestSexFromCode:
+    def test_one_is_boys(self):
+        assert _sex_from_code("1") == "Boy"
+
+    def test_two_is_girls(self):
+        assert _sex_from_code("2") == "Girl"
+
+    def test_unknown_code_is_rejected(self):
+        assert _sex_from_code("3") is None
+
+
+class TestSuppression:
+    def test_null_and_dots_are_not_counts(self):
+        assert _is_count(10)
+        assert _is_count(0)
+        assert not _is_count(None)
+        assert not _is_count("..")
+        assert not _is_count(True)
+
+    @pytest.mark.parametrize("suppressed", [None, ".."])
+    def test_suppressed_cell_produces_no_record(self, suppressed):
+        payload = _payload({("Oskar", "1", "1998"): 545, ("Oskar", "1", "2022"): suppressed})
+        records = _records_from_payload(payload)
+        assert [(r["year"], r["count"]) for r in records] == [(1998, 545)]
+
+
+class TestRecordsFromPayload:
+    def test_maps_name_sex_year_and_count(self):
+        payload = _payload({("Oskar", "1", "1998"): 545, ("Alice", "2", "2022"): 706, ("Omaima", "2", "1998"): 9})
+        records = _records_from_payload(payload)
+        by_key = {(r["sex"], r["year"]): (r["name"], r["count"]) for r in records}
+        assert by_key == {
+            ("Girl", 1998): ("Omaima", 9),
+            ("Girl", 2022): ("Alice", 706),
+            ("Boy", 1998): ("Oskar", 545),
+        }
+
+    def test_swedish_letters_are_preserved(self):
+        payload = _payload({("Björk", "1", "1998"): 12, ("SällE", "2", "1998"): 3})
+        records = _records_from_payload(payload)
+        assert {r["name"] for r in records} == {"Björk", "SällE"}
+
+    def test_records_follow_the_payloads_own_dimension_order(self):
+        """A chunk whose dimensions arrive in another order still decodes correctly."""
+        payload = _payload({("Gustaf", "1", "2022"): 300})
+        names = ["Gustaf"]
+        sexes = ["1", "2"]
+        # [contents][year][kon][name], row-major: 1998 x boys x Gustaf = 300.
+        flat = [300] + [None] * 7
+        payload["id"] = [COUNT_CODE, YEAR_DIMENSION, SEX_DIMENSION, NAME_DIMENSION]
+        payload["size"] = [1, len(YEARS), len(sexes), len(names)]
+        payload["value"] = flat
+        records = _records_from_payload(payload)
         assert records == [
-            {"name": "Alice", "country": "SE", "sex": "Girl", "year": 2021,
-             "count": 706, "rank": 1},
-            {"name": "Maja", "country": "SE", "sex": "Girl", "year": 2021,
-             "count": 690, "rank": 2},
+            {"name": "Gustaf", "country": "SE", "sex": "Boy", "year": 1998, "count": 300}
         ]
 
-    def test_boys_sheet_maps_to_boy(self):
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Pojkar 2021", [(1, "Noah", 745)])
 
-        assert _normalize_scb_sheet(ws)[0]["sex"] == "Boy"
+class TestDataset:
+    def test_ranks_are_per_year_and_sex_with_shared_ties(self, tmp_path):
+        payload = _payload(
+            {
+                # Boys 1998: Oskar 545, Gustaf 545 (tie), Knut 10
+                ("Oskar", "1", "1998"): 545,
+                ("Gustaf", "1", "1998"): 545,
+                ("Knut", "1", "1998"): 10,
+                # Girls 1998: Alice 700 -- a separate ranking
+                ("Alice", "2", "1998"): 700,
+                # Boys 2022: Oskar 20 -- ranked again, independently
+                ("Oskar", "1", "2022"): 20,
+            }
+        )
+        paths = _write_chunks(tmp_path, payload)
+        df = normalize_scb_dataset(paths)
 
-    def test_tied_ranks_are_preserved(self):
-        """SCB repeats a rank when names tie; both rows must survive."""
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(10, "Ida", 749), (10, "Johanna", 749)])
+        rows = {(r["name"], r["sex"], r["year"]): (r["count"], r["rank"]) for r in df.to_dict("records")}
+        assert rows[("Oskar", "Boy", 1998)] == (545, 1)
+        assert rows[("Gustaf", "Boy", 1998)] == (545, 1)
+        assert rows[("Knut", "Boy", 1998)] == (10, 3)
+        assert rows[("Alice", "Girl", 1998)] == (700, 1)
+        assert rows[("Oskar", "Boy", 2022)] == (20, 1)
+        assert list(df.columns) == ["name", "country", "sex", "year", "count", "rank"]
 
-        records = _normalize_scb_sheet(ws)
+    def test_several_chunks_are_combined(self, tmp_path):
+        first = _payload({("Oskar", "1", "1998"): 545})
+        second = _payload({("Alice", "2", "1998"): 700})
+        paths = _write_chunks(tmp_path, first, second)
+        df = normalize_scb_dataset(paths)
+        assert set(df["name"]) == {"Oskar", "Alice"}
+        assert set(df["sex"]) == {"Boy", "Girl"}
 
-        assert [r["rank"] for r in records] == [10, 10]
-        assert {r["name"] for r in records} == {"Ida", "Johanna"}
+    def test_missing_chunks_are_reported(self, tmp_path):
+        with pytest.raises(ValueError, match="fetch_scb"):
+            normalize_scb_dataset([])
 
-    def test_rows_without_a_name_are_skipped(self):
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(1, "Alice", 706), (2, None, 690)])
+    def test_normalize_to_csv_writes_the_canonical_file(self, tmp_path):
+        payload = _payload({("Oskar", "1", "1998"): 545, ("Omaima", "2", "1998"): 9})
+        paths = _write_chunks(tmp_path, payload)
+        out = tmp_path / "out" / "scb_canonical.csv"
+        normalize_to_csv(paths, out)
 
-        records = _normalize_scb_sheet(ws)
-
-        assert len(records) == 1
-        assert records[0]["name"] == "Alice"
-
-    def test_non_numeric_rank_is_skipped(self):
-        """Footnote rows sit below the data and must not become records."""
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(1, "Alice", 706), ("Källa: SCB", "x", 1)])
-
-        records = _normalize_scb_sheet(ws)
-
-        assert len(records) == 1
-
-
-class TestWorkbookNormalization:
-    def test_combines_sheets_and_ignores_contents(self, tmp_path):
-        wb = openpyxl.Workbook()
-        wb.remove(wb.active)
-        wb.create_sheet("Innehåll").cell(row=1, column=1, value="contents")
-        _build_sheet(wb, "Flickor 2020", [(1, "Alice", 700)])
-        _build_sheet(wb, "Pojkar 2020", [(1, "Noah", 740)])
-        path = tmp_path / "scb.xlsx"
-        wb.save(path)
-
-        df = normalize_scb_excel(path)
-
+        df = pd.read_csv(out)
+        assert list(df.columns) == ["name", "country", "sex", "year", "count", "rank"]
         assert len(df) == 2
-        assert set(df.columns) >= {"name", "country", "sex", "year", "count", "rank"}
-        assert set(df["sex"]) == {"Girl", "Boy"}
         assert set(df["country"]) == {"SE"}
