@@ -409,12 +409,12 @@ def label_of(value):
     return value.split("/")[-1] if value.startswith("http") else value
 
 
-def country_tag(realm, cc):
+def country_tag(realm, cc=None):
     """The country a royal bearer is tagged with: the realm their title names when it
     names one, the country this evidence was found for otherwise, worldwide when neither.
     """
-    out = realm if realm else (cc if cc else GLOBAL_COUNTRY_LABEL)
-    return out
+    tag = realm if realm else (cc if cc else GLOBAL_COUNTRY_LABEL)
+    return tag
 
 
 def collect_royal(rows, universe, seen, cc=None):
@@ -452,7 +452,9 @@ def collect_royal(rows, universe, seen, cc=None):
         # "King of England" is GB and "King of Romania" is nobody's launch country.
         titles = [label_of(t) for t in (row.get("titles") or "").split("|")]
         realm = next((r for r in (realm_of(t) for t in titles) if r), None)
-        seen[pid] = {
+        country = country_tag(realm, cc)
+
+        bearer = {
             "public_name": row["personLabel"],
             "subcategory": "ROYALTY",
             "given_names": ";".join(names),
@@ -461,11 +463,11 @@ def collect_royal(rows, universe, seen, cc=None):
             "realm": realm,
             # A realm the bearer's own title names wins; otherwise the country this
             # evidence was found for; otherwise worldwide.
-            "country": country_tag(realm, cc),
+            "country": country,
             "wikidata_id": pid,
             "sitelinks": str(sitelinks),
         }
-
+        seen[pid] = bearer
         added += 1
     return added
 
@@ -489,6 +491,9 @@ def check_realm_tags(rows):
     The second half is a name list: a bearer who was misfiled once must never come back,
     however he is tagged. A bearer whose own titles name a realm outside GB/SE/NO/DK is
     worldwide by `collect_royal`, and that name list is what says so if it ever changes.
+
+    A bearer on neither list must be tagged with a country this list launches in, or with
+    WW: a tag that is neither is a bug in the tagging, not in the data.
     """
     problems = []
     for r in rows:
@@ -498,6 +503,9 @@ def check_realm_tags(rows):
                             f"(tagged {r['country']})")
         elif realm and realm != r["country"]:
             problems.append(f"{r['public_name']}: title says {realm}, tagged {r['country']}")
+        elif r["country"] not in ROYAL_REALMS + (GLOBAL_COUNTRY_LABEL,):
+            problems.append(f"{r['public_name']}: tagged {r['country']}, which is not a "
+                            f"country this list launches in")
     if problems:
         raise SystemExit("realm tag mismatch:\n  " + "\n  ".join(problems))
 
