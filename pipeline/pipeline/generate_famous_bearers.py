@@ -95,12 +95,12 @@ NOBLE_TITLE_CLASS = "Q355567"
 # was read back from the endpoint with `wd:<qid> rdfs:label ?l FILTER(lang(?l)="en")`
 # and the English label checked before it was written here.
 ROYAL_HOUSES = [
-    ("Q201625", "House of Bernadotte", "SE"),
-    ("Q155594", "House of Oldenburg", None),   # Sweden, Norway and Denmark share it
-    ("Q1518738", "House of Estridsen", "DK"),
-    ("Q111201485", "House of Glücksburg (Denmark)", "DK"),
-    ("Q81589", "House of Windsor", "GB"),
-    ("Q157217", "House of Hanover", "GB"),     # the same blood, under an older name
+    ("Q201625", "House of Bernadotte", ("SE",)),
+    ("Q155594", "House of Oldenburg", ("SE", "NO", "DK")),
+    ("Q1518738", "House of Estridsen", ("DK",)),
+    ("Q111201485", "House of Glücksburg (Denmark)", ("DK", "NO")),
+    ("Q81589", "House of Windsor", ("GB",)),
+    ("Q157217", "House of Hanover", ("GB",)),   # the same blood, under an older name
 ]
 
 # A royal position (P39) whose title names a realm. Heir Apparent of the United Kingdom
@@ -277,11 +277,12 @@ def royal_queries():
     `country` is the country the evidence was found for; None means the query is not
     about one country, and a bearer whose office names no realm is then tagged WW.
     """
-    # Royal houses: a member of one of these is royal, whatever their occupation. The
-    # house is queried per realm where the house belongs to a single one, and worldwide
-    # where it spans several (Oldenburg is Sweden, Norway and Denmark at once).
-    for qid, label, cc in ROYAL_HOUSES:
-        yield "house", qid, label, cc, ROYAL_BAR["house"]
+    # Royal houses: a member of one of these is royal, whatever their occupation. Each
+    # house is queried per realm it belongs to, so a member is tagged for the country the
+    # house rules: Glücksburg is Denmark and Norway, Oldenburg Sweden and Norway.
+    for qid, label, realms in ROYAL_HOUSES:
+        for cc in realms:
+            yield "house", qid, label, cc, ROYAL_BAR["house"]
     # Royal offices: the office alone is enough, and its label names the realm.
     for qid, label in ROYAL_OCCUPATIONS:
         yield "occupation", qid, label, None, ROYAL_BAR["office"]
@@ -289,7 +290,8 @@ def royal_queries():
         for qid, label in ROYAL_POSITIONS:
             yield "position", qid, label, cc, ROYAL_BAR["office"]
     # Noble titles, per supported realm: this is what finds the royals whose title we
-    # would never have thought to list by name.
+    # would never have thought to list by name -- "King of England" names a realm that no
+    # QID on our list carries, and the label of the title is what says so.
     for cc in ROYAL_REALMS:
         yield "title", NOBLE_TITLE_CLASS, "noble title", cc, ROYAL_BAR["title"]
 
@@ -387,10 +389,12 @@ def collect_royal(rows, universe, seen, cc=None):
         evidence = (row.get("evidence") or "").strip()
         if not pid or evidence not in ROYAL_EVIDENCE:
             continue
-        # ?matched is the royal office that matched, as an English label: it names the
-        # realm when the office has one, as in "Heir Apparent of the United Kingdom".
-        matched = label_of(row.get("matched"))
-        realm = realm_of(matched)
+        # ?matched is the royal office that matched and ?title the noble titles the
+        # bearer holds, both read back as English labels: "Heir Apparent of the United
+        # Kingdom" and "King of England" name their realm in words no QID of ours carries.
+        titles = [label_of(t) for t in (row.get("title") or "").split("|")]
+        realm = (realm_of(label_of(row.get("matched")))
+                 or next((r for r in (realm_of(t) for t in titles) if r), None))
         try:
             sitelinks = int(row["sitelinks"])
         except (KeyError, TypeError, ValueError):
