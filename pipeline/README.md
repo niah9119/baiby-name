@@ -252,6 +252,34 @@ Load the canonical CSV into the database (idempotent - safe to re-run):
 python -m pipeline.load
 ```
 
+### Generating Famous Bearers
+
+`python -m pipeline.generate_famous_bearers <out.csv>` reads Wikidata and writes the famous
+bearer seed CSV. It never touches the database: ADR 0001 requires a reviewed import.
+
+Royalty is selected by **what makes a person royal**, never by occupation alone, because a
+prince, princess or consort has no "monarch" occupation. Four kinds of evidence are queried,
+each with its own notability bar, and every QID in the lists in the module was verified by
+reading its English label back from the endpoint:
+
+- **royal house** (P53) — Windsor, Bernadotte, Glücksburg, Oldenburg, Estridsen, Hanover.
+  This is how Catherine and Diana arrive: they hold no royal office at all.
+- **royal office** (P106) — monarch, king, queen, sovereign, regent, ruler.
+- **royal position** (P39) — Heir Apparent of the United Kingdom, which is how William and
+  George arrive.
+- **royal title** (P97) — Monarch of England, Prince of Denmark, Princess of Sweden, and the
+  rest of the named list.
+
+The bearer's country is the realm **their own titles name**: "King of England" is GB, so
+Henry VIII and William the Conqueror are found even though neither held UK citizenship. A
+bearer whose titles name no realm we launch in is worldwide (WW). Given-name links stay
+restricted to the Name Universe, as they always were.
+
+The run writes a **royalty diff** next to the CSV: what was added, removed and retagged
+against the committed file, with the sitelinks and the evidence that reached each bearer.
+Read it before loading — the issue that asked for this selection (#180) asks for exactly
+that hand review, and nothing is loaded by the pipeline itself.
+
 ### Loading Famous Bearers
 
 The famous bearers CSV can be loaded separately using the same `pipeline.load` module.
