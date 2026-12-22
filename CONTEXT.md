@@ -65,10 +65,10 @@ A rule evaluated on demand against per-country, per-year name statistics. Never 
 _Avoid_: Popularity category, popularity tag
 
 **Common Lately**:
-A Given Name ranked in the top 100 in the selected country in any of the last 5 years.
+A Given Name ranked in the top 100 in any of the last 5 years (the current year included), in every selected country. With no country selected: in at least one country.
 
 **Uncommon Lately**:
-A known Given Name that is not Common Lately in the selected country.
+A Given Name Known In every selected country that is not Common Lately there. With no country selected: a name with recorded births somewhere that is top 100 nowhere. Common Lately and Uncommon Lately never overlap, and together they are every name Known In the selection.
 
 ## Canonical CSV Contract
 

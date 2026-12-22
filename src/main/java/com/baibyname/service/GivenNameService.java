@@ -10,6 +10,7 @@ import com.baibyname.domain.NameStat;
 import com.baibyname.dto.CountryStat;
 import com.baibyname.repository.GivenNameRepository;
 import com.baibyname.repository.NameDescriptionRepository;
+import com.baibyname.repository.NameFilter;
 import com.baibyname.repository.NameStatRepository;
 import com.baibyname.repository.NameStyleRepository;
 import org.springframework.data.domain.Page;
@@ -17,6 +18,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.time.OffsetDateTime;
+import java.time.Year;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -69,8 +71,7 @@ public class GivenNameService {
     public Page<GivenName> findByNameKnownInAllCountries(List<Country> countries,
                                                          Set<FamousBearer.Subcategory> subcategories,
                                                          Pageable pageable) {
-        return givenNameRepository.findByNameKnownInAllCountriesAndSubcategories(
-                countryIds(countries), countries.size(), subcategories, pageable);
+        return findByFilter(countries, Set.of(), subcategories, NameFilter.Popularity.ANY, pageable);
     }
 
     /**
@@ -125,62 +126,36 @@ public class GivenNameService {
     public Page<GivenName> findBySexShare(List<Country> countries, Set<String> sexes,
                                           Set<FamousBearer.Subcategory> subcategories,
                                           Pageable pageable) {
-        double threshold = BrowseService.SHARE_THRESHOLD;
-        if (countries.isEmpty()) {
-            return subcategories.isEmpty()
-                    ? givenNameRepository.findBySexShare(sexes, threshold, pageable)
-                    : givenNameRepository.findBySexShareAndSubcategories(sexes, threshold, subcategories, pageable);
-        }
-        List<Long> countryIds = countryIds(countries);
-        return subcategories.isEmpty()
-                ? givenNameRepository.findBySexShareInCountries(countryIds, sexes, threshold, pageable)
-                : givenNameRepository.findBySexShareInCountriesAndSubcategories(
-                        countryIds, sexes, threshold, subcategories, pageable);
+        return findByFilter(countries, sexes, subcategories, NameFilter.Popularity.ANY, pageable);
+    }
+
+    /**
+     * Names matching every browse filter at once: sex share, Known In for the selected
+     * countries, famous-bearer category and popularity. One query; the page and its total
+     * count the same set. See {@link com.baibyname.repository.GivenNameFilterRepository}.
+     *
+     * @param countries     selected countries; empty means all countries
+     * @param sexes         selected sexes; empty means no sex filter
+     * @param subcategories famous-bearer subcategories; empty means no category filter
+     * @param popularity    Common Lately, Uncommon Lately or ANY
+     * @param pageable      pagination (unpaged returns every match); ordered by name
+     */
+    public Page<GivenName> findByFilter(List<Country> countries, Set<String> sexes,
+                                        Set<FamousBearer.Subcategory> subcategories,
+                                        NameFilter.Popularity popularity,
+                                        Pageable pageable) {
+        NameFilter filter = new NameFilter(countryIds(countries), sexes, BrowseService.SHARE_THRESHOLD,
+                subcategories, popularity, popularSinceYear());
+        return givenNameRepository.findByFilter(filter, pageable);
+    }
+
+    /** First year of the "lately" window: the last 5 years, including the current one. */
+    static int popularSinceYear() {
+        return Year.now().getValue() - 4;
     }
 
     private static List<Long> countryIds(List<Country> countries) {
         return countries.stream().map(Country::getId).toList();
-    }
-
-    /**
-     * Find names that are Common Lately (rank &lt;= 100 in any of last 5 years) in all given countries.
-     *
-     * @param countries the list of countries to search across
-     * @param currentYear the reference year for "last 5 years" calculation
-     * @return list of names common lately in all specified countries
-     */
-    public List<GivenName> findCommonLatelyInAllCountries(List<Country> countries, int currentYear) {
-        int minYear = currentYear - 4;  // last 5 years including current year
-        int countryCount = countries.size();
-        return givenNameRepository.findCommonLatelyInAllCountries(countries, minYear, countryCount);
-    }
-
-    /**
-     * Count names that are Common Lately in all given countries.
-     *
-     * @param countries the list of countries to search across
-     * @param currentYear the reference year for "last 5 years" calculation
-     * @return count of names common lately in all specified countries
-     */
-    public long countCommonLatelyInAllCountries(List<Country> countries, int currentYear) {
-        int minYear = currentYear - 4;  // last 5 years including current year
-        int countryCount = countries.size();
-        return givenNameRepository.countCommonLatelyInAllCountries(countries, minYear, countryCount);
-    }
-
-    /**
-     * Find names that are NOT Common Lately in any of the given countries.
-     * A name is "uncommon lately" if it is known in the country but doesn't appear
-     * in top 100 of any of the last 5 years.
-     *
-     * @param countries the list of countries to search across
-     * @param currentYear the reference year for "last 5 years" calculation
-     * @return list of names uncommon lately in all specified countries
-     */
-    public List<GivenName> findUncommonLatelyInCountries(List<Country> countries, int currentYear) {
-        int minYear = currentYear - 4;  // last 5 years including current year
-        int countryCount = countries.size();
-        return nameStatRepository.findUncommonLatelyInCountries(countries, minYear, countryCount);
     }
 
     /**
