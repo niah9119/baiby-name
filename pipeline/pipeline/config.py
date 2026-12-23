@@ -41,10 +41,13 @@ GB_ENGLAND_WALES_COUNTRY_CODE = "GB"
 ONS_DATA_DIR = Path(os.environ.get("ONS_DATA_DIR", DATA_DIR / "ons" / "raw"))
 ONS_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+
+def CANONICAL_CSV_PATHS():
+    """Every canonical statistics CSV; together they are the Name Universe."""
+    return sorted(OUTPUT_DIR.glob("*_canonical.csv"))
+
+
 # Canonical CSV output path
-# Every canonical statistics CSV in the output directory. A bearer's name is kept only
-# when it is Known In at least one of them -- the Name Universe.
-CANONICAL_CSV_PATHS = lambda: sorted(OUTPUT_DIR.glob("*_canonical.csv"))
 CANONICAL_CSV_PATH = OUTPUT_DIR / "names_canonical.csv"
 
 # NOTE: there is deliberately no SCB PxWeb API configuration here. Every path to the

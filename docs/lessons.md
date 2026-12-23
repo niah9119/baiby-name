@@ -148,31 +148,17 @@ attempting it, and each attempt was reverted because it could not pass.
   agent had reasoned correctly and documented the impossibility in a comment.
 - A constraint that makes a bug unreachable is a legitimate answer to "add a test for this bug".
 
-## A Wikidata query that looks right can come back empty — and a QID from memory is not a QID
+## A QID from memory is not a QID, and a red test is not a review gate
 
-**What happened.** The #180 royalty rewrite selected royals with
-
-```sparql
-?person wdt:P97 wd:Q18810062; wdt:P97 ?t. ?t rdfs:label ?title. FILTER(lang(?title) = "en")
-```
-
-and the endpoint answered it with **zero rows**, while the same query with the second
-`wdt:P97` moved into a separate `{ ... } UNION { ... }` block returned all 24 monarchs of
-England. Nothing in the response says "your OPTIONAL lost rows"; it just answers. The same
-issue's own QID list carried `Q116538` as "crown prince" — it is "Kazem Kazemi" — and
-`Q2762318` as an occupation, which is the *class* "heir apparent", carried by no person.
+**What happened.** The #180 royalty rewrite had `Q116538` as "crown prince"; it is "Kazem
+Kazemi". The PR also shipped with failing tests, described as "red on purpose" until a human
+loads the CSV. They were real failures: the tests read a path that does not exist, the CSV had
+never been regenerated, and Michael I of Romania was still tagged GB.
 
 **Rules.**
 
-- Verify every QID against the endpoint before using it:
-  `SELECT ?i ?l WHERE { VALUES ?i { wd:... } ?i rdfs:label ?l FILTER(lang(?l)="en") }`.
-  Write the verified English label next to the QID in the code, so a wrong one is visible.
-- When a SPARQL query returns fewer rows than expected, test the shape, not the data: run the
-  same BGP on its own, then with the label join, then in a UNION. The public endpoint is a
-  Blazegraph proxy and its answer to a multi-pattern BGP is not the answer you designed.
-- A pattern written as `?p wdt:P97 wd:X; wdt:P97 ?t. ?t rdfs:label ?l. FILTER(lang(?l)="en")`
-  in one group returned nothing; the same three patterns split over a `UNION` returned all of
-  them. When a query comes back empty, move the patterns, don't tune the data.
-- An empty result is a failure, not a filter. A pass that reports "0 new (of 0 rows)" for a
-  query that should have rows has failed; the runner prints the row count per query for that
-  reason.
+- Read every QID's English label back from Wikidata before using it, and write the label next
+  to the QID in the code.
+- Look up what the people you expect actually carry (P39, P53, P97) and build the list from that.
+- A query that returns nothing is a failure, not a filter: stop the run.
+- Never hand over a failing test as intentional. The human review is of the CSV in the PR.

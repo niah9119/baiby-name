@@ -254,31 +254,23 @@ python -m pipeline.load
 
 ### Generating Famous Bearers
 
-`python -m pipeline.generate_famous_bearers <out.csv>` reads Wikidata and writes the famous
-bearer seed CSV. It never touches the database: ADR 0001 requires a reviewed import.
+```bash
+python -m pipeline.generate_famous_bearers pipeline/data/famous_bearers/famous_bearers.csv --royalty-only
+```
 
-Royalty is selected by **what makes a person royal**, never by occupation alone, because a
-prince, princess or consort has no "monarch" occupation. Four kinds of evidence are queried,
-each with its own notability bar, and every QID in the lists in the module was verified by
-reading its English label back from the endpoint:
+This reads Wikidata and rewrites the CSV; it never touches the database. `--royalty-only`
+replaces the ROYALTY rows and keeps the others as they are. Leave it out to regenerate
+everything. It needs the canonical statistics CSVs in `data/output/`, because bearers are
+linked only to names in the Name Universe.
 
-- **royal house** (P53) — Windsor, Bernadotte, Glücksburg, Oldenburg, Estridsen, Hanover.
-  This is how Catherine and Diana arrive: they hold no royal office at all.
-- **royal office** (P106) — monarch, king, queen, sovereign, regent, ruler.
-- **royal position** (P39) — Heir Apparent of the United Kingdom, which is how William and
-  George arrive.
-- **royal title** (P97) — Monarch of England, Prince of Denmark, Princess of Sweden, and the
-  rest of the named list.
+Royals are selected by position or title (P39/P97), royal house (P53) or, for monarchs outside
+the launch countries, occupation (P106). The list, with the notability bar of each entry, is
+`ROYAL_EVIDENCE` in the module. A royal's country is the realm in their name when it says one
+("Christian I of Denmark"), otherwise the realm of the entry that found them; England and
+Scotland count as GB.
 
-The bearer's country is the realm **their own titles name**: "King of England" is GB, so
-Henry VIII and William the Conqueror are found even though neither held UK citizenship. A
-bearer whose titles name no realm we launch in is worldwide (WW). Given-name links stay
-restricted to the Name Universe, as they always were.
-
-The run writes a **royalty diff** next to the CSV: what was added, removed and retagged
-against the committed file, with the sitelinks and the evidence that reached each bearer.
-Read it before loading — the issue that asked for this selection (#180) asks for exactly
-that hand review, and nothing is loaded by the pipeline itself.
+The run also writes `famous_bearers.royalty-diff.txt` next to the CSV (not committed): who was
+added, removed or changed, and why each new bearer is there. Review it before loading.
 
 ### Loading Famous Bearers
 

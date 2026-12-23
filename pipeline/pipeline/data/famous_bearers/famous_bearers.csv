@@ -210,79 +210,334 @@ Alain Delon,MOVIE_STAR,Alain,WW,Q106529
 Robert De Niro,MOVIE_STAR,Robert,WW,Q36949
 David Beckham,MOVIE_STAR,David;Becks,WW,Q10520
 Margrethe II of Denmark,ROYALTY,Margrethe,DK,Q102139
-Cnut the Great,ROYALTY,Canuto;Knut,DK,Q134128
 Frederik X of Denmark,ROYALTY,Frederik,DK,Q1004037
-George I of Greece,ROYALTY,Vilhelm,DK,Q17142
+Cnut the Great,ROYALTY,Canuto;Knut,DK,Q134128
+Christian IV of Denmark,ROYALTY,Christian,DK,Q153586
 Christian X of Denmark,ROYALTY,Christian,DK,Q156617
-Frederik IX of Denmark,ROYALTY,Frederik,DK,Q151312
 Christian IX of Denmark,ROYALTY,Christian,DK,Q151305
+Frederik IX of Denmark,ROYALTY,Frederik,DK,Q151312
+Margaret I of Denmark,ROYALTY,Margaret;Margrete,DK,Q202266
+Alexandra of Denmark,ROYALTY,Alexandra;Aleksandra;Alix,DK,Q152260
+Christian I of Denmark,ROYALTY,Christian,DK,Q153940
 Frederik VIII of Denmark,ROYALTY,Frederik,DK,Q152756
+Christian II of Denmark,ROYALTY,Christian,DK,Q154460
+Frederick V of Denmark,ROYALTY,Frederick;Frederik,DK,Q156187
 Harald Bluetooth,ROYALTY,Harald,DK,Q201041
-Frederick V of Denmark,ROYALTY,Frederick,DK,Q156187
+Maria Feodorovna (Dagmar of Denmark),ROYALTY,Dagmar;Minni;Minnie,DK,Q153601
+Christian VII of Denmark,ROYALTY,Christian,DK,Q156572
 Christian VIII of Denmark,ROYALTY,Christian,DK,Q157781
-Christopher of Bavaria,ROYALTY,Christophe,DK,Q58056
-Valdemar I of Denmark,ROYALTY,Valdemar,DK,Q297194
+Frederick III of Denmark,ROYALTY,Frederick;Frederik,DK,Q157812
+Harthacanute,ROYALTY,Canuto,DK,Q190091
+Frederick VII of Denmark,ROYALTY,Frederick;Frederik,DK,Q94941
+Frederick VI of Denmark,ROYALTY,Frederick;Frederik,DK,Q155002
+Frederick II of Denmark,ROYALTY,Frederick;Frederik,DK,Q154041
+Christian III of Denmark,ROYALTY,Christian,DK,Q154998
+Frederik IV of Denmark,ROYALTY,Frederik,DK,Q161059
+Queen Mary of Denmark,ROYALTY,Mary;Marija,DK,Q208615
+Christian VI of Denmark,ROYALTY,Christian,DK,Q154993
+"John, King of Denmark",ROYALTY,Hans,DK,Q157776
+Emma of Normandy,ROYALTY,Emma,DK,Q40061
+Frederick I of Denmark,ROYALTY,Frederick;Frederik,DK,Q157789
+Isabella of Austria,ROYALTY,Isabella,DK,Q157884
+Christian V of Denmark,ROYALTY,Christian,DK,Q157793
 Canute IV of Denmark,ROYALTY,Knut,DK,Q212284
+Valdemar I of Denmark,ROYALTY,Valdemar,DK,Q297194
+Magnus the Good,ROYALTY,Magnus,DK,Q310999
+Christopher of Bavaria,ROYALTY,Christophe,DK,Q58056
+"Christian, Crown Prince of Denmark",ROYALTY,Christian;Kristian,DK,Q160495
 Valdemar II of Denmark,ROYALTY,Valdemar,DK,Q157799
-Harald II of Denmark,ROYALTY,Harald,DK,Q311011
-Abel of Denmark,ROYALTY,Abel,DK,Q27932
+Eric the Victorious,ROYALTY,Erik,DK,Q318912
 Valdemar IV of Denmark,ROYALTY,Valdemar;Waldemar,DK,Q216630
+Harald II of Denmark,ROYALTY,Harald,DK,Q311011
+Olaf II of Denmark,ROYALTY,Olaf;Olav;Olof;Oluf,DK,Q313879
 Gorm the Old,ROYALTY,Gorm,DK,Q314490
+Abel of Denmark,ROYALTY,Abel,DK,Q27932
+Princess Isabella of Denmark,ROYALTY,Isabella,DK,Q1429306
+Ulrika Eleonora of Denmark,ROYALTY,Ulrika,DK,Q174256
+Prince Joachim of Denmark,ROYALTY,Joachim,DK,Q159101
+Louise of Hesse-Kassel,ROYALTY,Louise,DK,Q166028
+Alexandrine of Mecklenburg-Schwerin,ROYALTY,Alexandrine;Aleksandra,DK,Q57264
+Sweyn II of Denmark,ROYALTY,Svend,DK,Q246812
+Eric I of Denmark,ROYALTY,Eric;Erik,DK,Q318478
+Sweyn III of Denmark,ROYALTY,Sven;Svend,DK,Q381042
+Princess Marina of Greece and Denmark,ROYALTY,Marina,DK,Q170184
+Princess Josephine of Denmark,ROYALTY,Josephine,DK,Q3185931
+Christopher I of Denmark,ROYALTY,Christopher;Christoffer,DK,Q206315
+Olaf I of Denmark,ROYALTY,Olaf;Oluf,DK,Q266495
+Eric IV of Denmark,ROYALTY,Eric;Erik,DK,Q350226
+Eric II of Denmark,ROYALTY,Eric;Erik,DK,Q365085
+Sophie of Mecklenburg-Güstrow,ROYALTY,Sophie;Sophia,DK,Q57654
+Christopher II of Denmark,ROYALTY,Christopher;Christoffer,DK,Q350186
+Prince Vincent of Denmark,ROYALTY,Vincent,DK,Q1640126
+Princess Ingeborg of Denmark,ROYALTY,Ingeborg,DK,Q234033
 Harald III of Denmark,ROYALTY,Harald,DK,Q225212
-Niels,ROYALTY,Niels,DK,Q364751
-Magnus I of Sweden,ROYALTY,Magnus,DK,Q347954
-Harald Klak,ROYALTY,Harald,DK,Q714874
-Edward VIII,ROYALTY,Edward,GB,Q590227
+Eric V of Denmark,ROYALTY,Eric;Erik,DK,Q359588
+Eric III of Denmark,ROYALTY,Eric;Erik,DK,Q365064
+Niels,ROYALTY,Niels;Nils,DK,Q364751
+Princess Benedikte of Denmark,ROYALTY,Benedikte,DK,Q817052
+Princess Louise Charlotte of Denmark,ROYALTY,Charlotte;Louise,DK,Q232202
+Sophia Magdalena of Denmark,ROYALTY,Sophia,DK,Q234311
+Valdemar III of Denmark,ROYALTY,Valdemar,DK,Q381082
+Eric VI of Denmark,ROYALTY,Eric;Erik,DK,Q359601
+Elizabeth II,ROYALTY,Elizabeth;Elisabeth;Lilibet,GB,Q9682
+Elizabeth I of England,ROYALTY,Elizabeth;Gloriana,GB,Q7207
+Victoria,ROYALTY,Victoria;Victoire;Viktorie,GB,Q9439
+Charles III,ROYALTY,Charles;Carlo,GB,Q43274
+"Diana, Princess of Wales",ROYALTY,Diana;Di,GB,Q9685
+"Prince Philip, Duke of Edinburgh",ROYALTY,Philip,GB,Q80976
+George VI,ROYALTY,George;Bertie,GB,Q280856
+Henry VIII of England,ROYALTY,Henry,GB,Q38370
+William the Conqueror,ROYALTY,William,GB,Q37594
+Richard I of England,ROYALTY,Richard,GB,Q42305
+Charles I of England,ROYALTY,Charles,GB,Q81506
+"Mary, Queen of Scots",ROYALTY,Mary,GB,Q131412
+"William, Prince of Wales",ROYALTY,William,GB,Q36812
 George V,ROYALTY,George,GB,Q269412
-Michael I of Romania,ROYALTY,Mihai,GB,Q930013
+Edward VIII,ROYALTY,Edward,GB,Q590227
+"Catherine, Princess of Wales",ROYALTY,Catherine,GB,Q10479
+George III of Great Britain,ROYALTY,George,GB,Q127318
+Edward VII,ROYALTY,Edward;Bertie,GB,Q20875
+Mary I,ROYALTY,Mary,GB,Q82674
+Alfred the Great,ROYALTY,Alfred;Aelfred,GB,Q83476
+Charles II of England,ROYALTY,Charles,GB,Q122553
+James VI and I,ROYALTY,James,GB,Q79972
+"Meghan, Duchess of Sussex",ROYALTY,Meghan,GB,Q3304418
+"Prince Harry, Duke of Sussex",ROYALTY,Harry,GB,Q152316
+Edward VI of England,ROYALTY,Edward,GB,Q83229
+Anne of Great Britain,ROYALTY,Anne;Ana;Anna,GB,Q119702
+"John, King of England",ROYALTY,John,GB,Q129308
+Queen Elizabeth the Queen Mother,ROYALTY,Elizabeth,GB,Q10633
+William III of England,ROYALTY,William;Willem,GB,Q129987
+Queen Camilla,ROYALTY,Camilla;Kamilla,GB,Q152239
+James II of England,ROYALTY,James,GB,Q126188
+George II of Great Britain,ROYALTY,George,GB,Q131981
+Richard III of England,ROYALTY,Richard,GB,Q133028
+Edward I of England,ROYALTY,Edward,GB,Q57798
+Henry V of England,ROYALTY,Henry,GB,Q131581
+Henry II of England,ROYALTY,Henry,GB,Q102140
+Henry VII of England,ROYALTY,Henry,GB,Q675493
+George I of Great Britain,ROYALTY,George,GB,Q130805
+Edward III of England,ROYALTY,Edward,GB,Q129247
+Henry I of England,ROYALTY,Henry,GB,Q101384
+Lady Jane Grey,ROYALTY,Jane,GB,Q162356
+Mary II of England,ROYALTY,Mary,GB,Q130812
+Edward IV of England,ROYALTY,Edward,GB,Q160341
+Edward II of England,ROYALTY,Edward,GB,Q5236
+Prince George of Wales,ROYALTY,George,GB,Q13590412
+"Anne, Princess Royal",ROYALTY,Anne,GB,Q151754
+Harold Godwinson,ROYALTY,Harald,GB,Q159597
+Henry III of England,ROYALTY,Henry,GB,Q160311
+Henry VI of England,ROYALTY,Henry,GB,Q160337
+Henry IV of England,ROYALTY,Henry,GB,Q161866
+Richard II of England,ROYALTY,Richard,GB,Q81000
+Robert I of Scotland,ROYALTY,Robert,GB,Q187312
+Andrew Mountbatten-Windsor,ROYALTY,Andrew,GB,Q153330
+Æthelstan,ROYALTY,Athelstan,GB,Q170017
+William II of England,ROYALTY,William,GB,Q102005
+Edward V of England,ROYALTY,Edward,GB,Q170470
+Edward the Confessor,ROYALTY,Edward,GB,Q130005
+Wallis Simpson,ROYALTY,Wallis,GB,Q209417
+"Stephen, King of England",ROYALTY,Stephen;Stefan,GB,Q60849
+James V of Scotland,ROYALTY,James,GB,Q137814
+"Princess Margaret, Countess of Snowdon",ROYALTY,Margaret,GB,Q153815
+Princess Charlotte of Wales,ROYALTY,Charlotte,GB,Q18002970
+Prince Albert of Saxe-Coburg and Gotha,ROYALTY,Albert,GB,Q152245
+James I of Scotland,ROYALTY,James,GB,Q235234
+Edmund I,ROYALTY,Edmund,GB,Q190166
+James IV of Scotland,ROYALTY,James,GB,Q137906
+"Prince Edward, Duke of Edinburgh",ROYALTY,Edward,GB,Q154920
+Edward the Elder,ROYALTY,Edward;Edvard,GB,Q187114
+James II of Scotland,ROYALTY,James,GB,Q272864
+Mary of Teck,ROYALTY,Mary,GB,Q76927
+Edmund II of England,ROYALTY,Edmund,GB,Q188684
+Edgar of England,ROYALTY,Edgar,GB,Q192925
+David II of Scotland,ROYALTY,David,GB,Q239486
+Eadwig,ROYALTY,Edwin,GB,Q191203
+James III of Scotland,ROYALTY,James,GB,Q222616
+Harold Harefoot,ROYALTY,Harold;Harald,GB,Q188627
+Alexander III of Scotland,ROYALTY,Alexander;Alasdair,GB,Q211109
+Sarah Ferguson,ROYALTY,Sarah;Fergie,GB,Q55720
+Alexander,ROYALTY,Alexander,GB,Q237889
+Prince Louis of Wales,ROYALTY,Louis,GB,Q38668629
+Kenneth MacAlpin,ROYALTY,Kenneth,GB,Q298263
+Edward the Martyr,ROYALTY,Edward;Eduard,GB,Q192920
+David I of Scotland,ROYALTY,David,GB,Q216787
+Maud of Wales,ROYALTY,Maud,GB,Q154423
+"Victoria, Princess Royal",ROYALTY,Victoria,GB,Q116728
+Robert II of Scotland,ROYALTY,Robert,GB,Q312592
+Robert III of Scotland,ROYALTY,Robert,GB,Q294671
+Malcolm III of Scotland,ROYALTY,Malcolm,GB,Q68508
+William the Lion,ROYALTY,William,GB,Q312594
+Prince Archie,ROYALTY,Archie,GB,Q62938826
+Princess Alice of the United Kingdom,ROYALTY,Alice,GB,Q155566
+Malcolm I of Scotland,ROYALTY,Malcolm,GB,Q333730
+Duncan I of Scotland,ROYALTY,Duncan,GB,Q26326
+Princess Beatrice of York,ROYALTY,Beatrice,GB,Q165657
+John of Scotland,ROYALTY,John,GB,Q310065
+Domnall mac Ailpín,ROYALTY,Donald,GB,Q312589
+Alexander I of Scotland,ROYALTY,Alexander,GB,Q60843
+"Sophie, Duchess of Edinburgh",ROYALTY,Sophie,GB,Q155203
+Malcolm IV of Scotland,ROYALTY,Malcolm,GB,Q122479
+Malcolm II of Scotland,ROYALTY,Malcolm,GB,Q332136
+Donald III of Scotland,ROYALTY,Donald,GB,Q356602
+Donald II of Scotland,ROYALTY,Donald,GB,Q378081
+"James, Earl of Wessex",ROYALTY,James,GB,Q550183
+Princess Beatrice of the United Kingdom,ROYALTY,Beatrice,GB,Q158140
+Princess Eugenie of York,ROYALTY,Eugenie,GB,Q165709
+Edgar,ROYALTY,Edgar,GB,Q332140
+Princess Helena of the United Kingdom,ROYALTY,Helena,GB,Q160539
+Constantine III of Scotland,ROYALTY,Constantine,GB,Q320078
+Constantine II of Scotland,ROYALTY,Constantine,GB,Q333748
+"Prince Edward, Duke of Kent and Strathearn",ROYALTY,Edward,GB,Q157009
+Princess Charlotte Augusta of Wales,ROYALTY,Augusta;Charlotte,GB,Q132440
+Duncan II of Scotland,ROYALTY,Duncan,GB,Q366745
+Zara Tindall,ROYALTY,Zara,GB,Q147663
+"Prince Edward, Duke of Kent",ROYALTY,Edward,GB,Q158258
+"Alfred, Duke of Saxe-Coburg and Gotha",ROYALTY,Alfred,GB,Q158143
+Kenneth II of Scotland,ROYALTY,Kenneth,GB,Q352800
+"Prince George, Duke of Kent",ROYALTY,George,GB,Q160770
+Princess Margaret of Connaught,ROYALTY,Margaret;Daisy,GB,Q158173
+Kenneth III of Scotland,ROYALTY,Kenneth,GB,Q221229
+Princess Lilibet of Sussex,ROYALTY,Lilibet,GB,Q107125551
+"Prince Arthur, Duke of Connaught and Strathearn",ROYALTY,Arthur,GB,Q160558
+"Princess Louise, Duchess of Argyll",ROYALTY,Louise,GB,Q161167
+"Louise, Princess Royal",ROYALTY,Louise,GB,Q233516
+"Mary, Princess Royal and Countess of Harewood",ROYALTY,Mary,GB,Q233913
+"Katharine, Duchess of Kent",ROYALTY,Katharine,GB,Q236678
+"Prince Albert Victor, Duke of Clarence and Avondale",ROYALTY,Albert;Victor;Eddy,GB,Q159670
+Caroline Matilda of Great Britain,ROYALTY,Caroline,GB,Q57668
+Cuilén,ROYALTY,Colin,GB,Q432721
+"Prince Henry, Duke of Gloucester",ROYALTY,Henry,GB,Q117174
+"Prince Augustus Frederick, Duke of Sussex",ROYALTY,Augustus;Frederick,GB,Q375467
+Princess Augusta of Saxe-Gotha,ROYALTY,Augusta,GB,Q76967
+"Princess Alexandra, Lady Ogilvy",ROYALTY,Alexandra,GB,Q170191
+Princess Victoria of the United Kingdom,ROYALTY,Victoria;Toria,GB,Q234542
+Prince Michael of Kent,ROYALTY,Michael,GB,Q313752
+"Prince Richard, Duke of Gloucester",ROYALTY,Richard;Ryszard,GB,Q170294
+"Princess Alice, Duchess of Gloucester",ROYALTY,Alice,GB,Q246915
+Peter Phillips,ROYALTY,Peter,GB,Q344908
+"Prince Leopold, Duke of Albany",ROYALTY,Leopold,GB,Q160541
+"Prince Frederick, Duke of York and Albany",ROYALTY,Frederick,GB,Q213573
+Princess Victoria Melita of Saxe-Coburg and Gotha,ROYALTY,Melita;Victoria,GB,Q164500
+"Anne, Princess Royal and Princess of Orange",ROYALTY,Anne,GB,Q239487
+Dub,ROYALTY,Duff,GB,Q363154
+"Antony Armstrong-Jones, 1st Earl of Snowdon",ROYALTY,Antony,GB,Q335260
+"Charlotte, Princess Royal",ROYALTY,Charlotte,GB,Q57536
+Philippa of England,ROYALTY,Philippa,GB,Q235447
+Edward Balliol,ROYALTY,Edward,GB,Q471796
 Harald V of Norway,ROYALTY,Harald,NO,Q57287
+Haakon VIII of Norway,ROYALTY,Haakon,NO,Q165241
 Haakon VII of Norway,ROYALTY,Haakon,NO,Q154927
 Olav V of Norway,ROYALTY,Olav,NO,Q154912
-Christian II of Denmark,ROYALTY,Christian,NO,Q154460
-Christian III of Denmark,ROYALTY,Christian,NO,Q154998
+Queen Sonja of Norway,ROYALTY,Sonja,NO,Q131045
+"Ingrid Alexandra, Crown Princess of Norway",ROYALTY,Alexandra;Ingrid,NO,Q165249
 Harald Fairhair,ROYALTY,Harald,NO,Q206123
 "Margaret, Maid of Norway",ROYALTY,Margaret,NO,Q229159
+Queen Mette-Marit of Norway,ROYALTY,Marit;Mette,NO,Q470362
 Olaf II of Norway,ROYALTY,Olaf;Olav,NO,Q208331
-Olaf I of Norway,ROYALTY,Olaf,NO,Q213801
-Magnus the Good,ROYALTY,Magnus,NO,Q310999
+Karl Knutsson,ROYALTY,Karl;Charles,NO,Q310433
+Haakon IV of Norway,ROYALTY,Haakon,NO,Q316039
+Sigurd the Crusader,ROYALTY,Sigurd,NO,Q313005
+Sophia of Nassau,ROYALTY,Sophia;Sofia;Sophie,NO,Q130408
 Magnus Barefoot,ROYALTY,Magnus,NO,Q311996
+Haakon the Good,ROYALTY,Haakon;Håkon,NO,Q314477
+Sverre of Norway,ROYALTY,Sverre,NO,Q331755
+"Princess Astrid, Mrs. Ferner",ROYALTY,Astrid,NO,Q270685
+Prince Sverre Magnus of Norway,ROYALTY,Magnus;Sverre,NO,Q828957
+Haakon VI of Norway,ROYALTY,Haakon,NO,Q313015
+Haakon V of Norway,ROYALTY,Haakon,NO,Q313153
+Eric II of Norway,ROYALTY,Eric;Eirik,NO,Q314450
 Magnus VI of Norway,ROYALTY,Magnus,NO,Q334673
+Princess Märtha Louise of Norway,ROYALTY,Louise,NO,Q165096
 Harald Greycloak,ROYALTY,Harald,NO,Q182680
-Sigurd II of Norway,ROYALTY,Sigurd,NO,Q350498
+Olaf III of Norway,ROYALTY,Olaf,NO,Q316042
+Magnus IV of Norway,ROYALTY,Magnus,NO,Q343101
+Louise of the Netherlands,ROYALTY,Ludwika,NO,Q130413
+Harald IV of Norway,ROYALTY,Harald,NO,Q260543
+Eystein I of Norway,ROYALTY,Eystein;Øystein,NO,Q314595
+Haakon III of Norway,ROYALTY,Haakon,NO,Q343084
+"Princess Ragnhild, Mrs. Lorentzen",ROYALTY,Ragnhild,NO,Q235236
+Haakon II of Norway,ROYALTY,Haakon,NO,Q316398
+Inge I of Norway,ROYALTY,Inge,NO,Q138684
+Magnus II of Norway,ROYALTY,Magnus,NO,Q343088
 Magnus V of Norway,ROYALTY,Magnus,NO,Q350213
+Sigurd II of Norway,ROYALTY,Sigurd,NO,Q350498
+Eystein II,ROYALTY,Eystein;Øystein,NO,Q329826
 Inge II of Norway,ROYALTY,Inge,NO,Q365035
-Carl XVI Gustaf of Sweden,ROYALTY,Carl;Gustaf,SE,Q45068
-Christina of Sweden,ROYALTY,Christina;Cristina,SE,Q52937
-Charles XIV John of Sweden,ROYALTY,Charles,SE,Q52927
+Carl XVI Gustaf of Sweden,ROYALTY,Gustaf;Carl,SE,Q45068
+Christina of Sweden,ROYALTY,Christina;Cristina;Kristina,SE,Q52937
+Gustavus Adolphus of Sweden,ROYALTY,Gustav;Gustavus;Gustavo,SE,Q52938
+Carl XII of Sweden,ROYALTY,Carl;Karl,SE,Q52934
+Charles XIV John of Sweden,ROYALTY,Charles;Karl,SE,Q52927
 Gustav I of Sweden,ROYALTY,Gustav,SE,Q52947
+Sigismund III Vasa,ROYALTY,Sigismund;Zygmunt,SE,Q52940
+"Victoria, Crown Princess of Sweden",ROYALTY,Victoria;Wiktoria,SE,Q156390
+Carl XV of Sweden,ROYALTY,Carl;Karl,SE,Q52925
 Gustaf V of Sweden,ROYALTY,Gustaf,SE,Q52890
 Gustaf VI Adolf of Sweden,ROYALTY,Adolf;Gustaf,SE,Q52878
 Oscar II of Sweden,ROYALTY,Oscar,SE,Q52924
+Charles IX of Sweden,ROYALTY,Charles;Karl,SE,Q52939
 Oscar I of Sweden,ROYALTY,Oscar;Oskar,SE,Q52926
-Christian I of Denmark,ROYALTY,Christian,SE,Q153940
-Charles X Gustav of Sweden,ROYALTY,Gustav,SE,Q52936
-Charles XIII of Sweden,ROYALTY,Charles,SE,Q52928
-Charles XI of Sweden,ROYALTY,Charles,SE,Q52935
+Gustav III of Sweden,ROYALTY,Gustav;Gustaf,SE,Q52930
+Queen Silvia of Sweden,ROYALTY,Silvia;Sylwia,SE,Q152308
+Charles X Gustav of Sweden,ROYALTY,Gustav;Charles;Karl,SE,Q52936
+Charles XIII of Sweden,ROYALTY,Charles;Karl,SE,Q52928
+John III of Sweden,ROYALTY,John;Johan,SE,Q52944
+Charles XI of Sweden,ROYALTY,Charles;Karl,SE,Q52935
 Gustav IV Adolf of Sweden,ROYALTY,Gustav,SE,Q52929
-"John, King of Denmark",ROYALTY,Hans,SE,Q157776
+Ulrika Eleonora I of Sweden,ROYALTY,Eleonora;Ulrika,SE,Q52933
+"Princess Madeleine, Duchess of Hälsingland and Gästrikland",ROYALTY,Madeleine,SE,Q212035
+Astrid of Sweden,ROYALTY,Astrid,SE,Q230238
+Eric XIV of Sweden,ROYALTY,Eric;Erik,SE,Q52945
+"Princess Estelle, Duchess of Östergötland",ROYALTY,Estelle,SE,Q214025
+"Prince Carl Philip, Duke of Värmland",ROYALTY,Philip,SE,Q214704
+Désirée Clary,ROYALTY,Desiree,SE,Q211749
 Adolf Fredrik of Sweden,ROYALTY,Adolf,SE,Q52931
+Frederick I of Sweden,ROYALTY,Frederick;Fredrik,SE,Q52932
+Ingrid of Sweden,ROYALTY,Ingrid,SE,Q163010
+Eric IX of Sweden,ROYALTY,Eric;Erik,SE,Q310152
+"Prince Daniel, Duke of Västergötland",ROYALTY,Daniel,SE,Q209449
+Louise of Sweden,ROYALTY,Lovisa,SE,Q232402
+Folke Bernadotte,ROYALTY,Folke,SE,Q212163
+Josephine of Leuchtenberg,ROYALTY,Josephine;Josefina;Josephina,SE,Q229810
+Princess Birgitta of Sweden,ROYALTY,Birgitta,SE,Q232695
+"Princess Sofia, Duchess of Värmland",ROYALTY,Sofia,SE,Q4988701
+Louise Mountbatten,ROYALTY,Louise,SE,Q115477
+"Prince Oscar, Duke of Skåne",ROYALTY,Oscar,SE,Q22997937
+"Princess Lilian, Duchess of Halland",ROYALTY,Lilian;Lillian,SE,Q234171
+Magnus IV of Sweden,ROYALTY,Magnus,SE,Q314457
+"Albert, King of Sweden",ROYALTY,Albert,SE,Q167250
 Magnus III of Sweden,ROYALTY,Magnus,SE,Q350220
+"Prince Gustaf Adolf, Duke of Västerbotten",ROYALTY,Adolf,SE,Q347374
+Frederica of Baden,ROYALTY,Fredrika,SE,Q234241
+Hedvig Elisabeth Charlotte of Holstein-Gottorp,ROYALTY,Charlotta,SE,Q236208
+"Princess Christina, Mrs. Magnuson",ROYALTY,Christina,SE,Q2268637
+Hedvig Sophia of Sweden,ROYALTY,Hedvig,SE,Q420706
+Magnus I of Sweden,ROYALTY,Magnus,SE,Q347954
+Eric XII of Sweden,ROYALTY,Eric;Erik,SE,Q350330
+Karl Sverkersson,ROYALTY,Karl;Charles,SE,Q315055
+John I of Sweden,ROYALTY,John;Johan,SE,Q320989
+Eric XI of Sweden,ROYALTY,Eric;Erik,SE,Q350202
+Valdemar,ROYALTY,Waldemar,SE,Q357200
 Magnus Henriksson,ROYALTY,Magnus,SE,Q856159
+Eric X of Sweden,ROYALTY,Eric;Erik,SE,Q365103
 Emund the Old,ROYALTY,Edmund,SE,Q382156
+Canute I of Sweden,ROYALTY,Knut,SE,Q320977
+Philip of Sweden,ROYALTY,Filip,SE,Q247223
 Halsten Stenkilsson,ROYALTY,Halsten,SE,Q375664
+Canute II of Sweden,ROYALTY,Knut,SE,Q463518
 Ragnvald Knaphövde,ROYALTY,Ragnvald,SE,Q1342231
-Elizabeth II,ROYALTY,Elizabeth;Lilibet;Elisabeth,WW,Q9682
 Genghis Khan,ROYALTY,Genghis;Temujin,WW,Q720
 Louis XIV of France,ROYALTY,Louis;Ludvig,WW,Q7742
-Victoria,ROYALTY,Victoria;Victoire,WW,Q9439
 Cleopatra,ROYALTY,Kleopatra,WW,Q635
-Catherine II of Russia,ROYALTY,Catherine,WW,Q36450
+Catherine II of Russia,ROYALTY,Catherine;Ekaterina;Katharina,WW,Q36450
 Cyrus the Great,ROYALTY,Cyrus;Kurosh,WW,Q8423
+Nicholas II of Russia,ROYALTY,Nicholas;Nikolay,WW,Q40787
 Wilhelm II,ROYALTY,Wilhelm,WW,Q2677
+"Charles V, Holy Roman Emperor",ROYALTY,Charles;Carles;Carlos;Karl,WW,Q32500
 Louis XVI of France,ROYALTY,Louis,WW,Q7732
-Charles V,ROYALTY,Charles,WW,Q32500
-Mehmed II,ROYALTY,Mehmed;Mehmet;Mohammed;Muhammad;Avni,WW,Q34503
-George VI,ROYALTY,George;Bertie,WW,Q280856
+Frederick II of Prussia,ROYALTY,Frederick;Friedrich,WW,Q33550
+Mehmed II,ROYALTY,Mehmed;Mehmet;Mohammed;Muhammad,WW,Q34503
 Caroline Wozniacki,SPORTS_STAR,Caroline,DK,Q30767
 Michael Laudrup,SPORTS_STAR,Michael,DK,Q188720
 Christian Eriksen,SPORTS_STAR,Christian,DK,Q294951
