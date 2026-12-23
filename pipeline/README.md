@@ -24,6 +24,7 @@ pipeline/
 │   ├── fetch_wiktionary.py # Origin facts for a name, from Wiktionary
 │   ├── draft_descriptions.py # Draft origin and meaning texts for review
 │   ├── review_descriptions.py # Sample, error rate and reviewed load of drafts
+│   ├── review_sample_page.py # Check a sample in the browser
 │   ├── load.py             # Load into PostgreSQL (idempotent)
 │   └── config.py           # Configuration
 └── tests/                  # Tests
@@ -345,6 +346,16 @@ Each entry has the text, the Wiktionary facts and link it was written from, and 
 fill in: `verdict`, which must be `"correct"` or `"wrong"`, and an optional `note`. A text that
 is partly wrong is wrong. The same seed and drafts give the same sample. An existing file is
 never overwritten, so verdicts can't be lost by running the command again.
+
+Fill it in with an editor, or one text at a time in the browser. Each answer is saved to the
+file at once, so you can stop and continue later:
+
+```bash
+python -m pipeline.review_sample_page --sample data/descriptions/sample-1.json
+```
+
+The page is only reachable from the computer it runs on. From another computer, forward the
+port with `ssh -L 8765:127.0.0.1:8765 user@host` and open <http://localhost:8765/> there.
 
 **2. Report the error rate.**
 
