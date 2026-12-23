@@ -44,11 +44,6 @@ ONS_DATA_DIR.mkdir(parents=True, exist_ok=True)
 # Canonical CSV output path
 CANONICAL_CSV_PATH = OUTPUT_DIR / "names_canonical.csv"
 
-# NOTE: there is deliberately no SCB PxWeb API configuration here. Every path to the
-# newborn-names table returns 400 (both language endpoints, GET and POST) while sibling
-# levels return 200, so the fault is on SCB's side. Sweden is imported from the published
-# .xlsx workbook instead -- see pipeline/fetch_scb.py and the README.
-
 
 def get_database_url() -> str:
     """Get the database URL from environment."""
@@ -61,8 +56,3 @@ def get_database_url() -> str:
 def get_ssa_file_path(year: int) -> Path:
     """Get the path for a specific SSA data file."""
     return SSA_DATA_DIR / f"yob{year}.txt"
-
-
-def get_scb_file_path(filename: str) -> Path:
-    """Get the path for a specific SCB data file."""
-    return SCB_DATA_DIR / filename

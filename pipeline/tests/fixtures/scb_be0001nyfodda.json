@@ -1,0 +1,151 @@
+{
+ "version": "2.0",
+ "class": "dataset",
+ "label": "Antal nyfödda efter tilltalsnamn, kön, tabellinnehåll och år",
+ "source": "SCB",
+ "updated": "2023-01-31T07:00:00Z",
+ "id": [
+  "Tilltalsnamn",
+  "Kon",
+  "ContentsCode",
+  "Tid"
+ ],
+ "size": [
+  8,
+  2,
+  1,
+  2
+ ],
+ "dimension": {
+  "Tilltalsnamn": {
+   "label": "tilltalsnamn",
+   "category": {
+    "index": {
+     "Alice": 0,
+     "Björn": 1,
+     "Estelle": 2,
+     "Hjördis": 3,
+     "Märta": 4,
+     "Oskar": 5,
+     "Åke": 6,
+     "Åsa": 7
+    },
+    "label": {
+     "Alice": "Alice",
+     "Björn": "Björn",
+     "Estelle": "Estelle",
+     "Hjördis": "Hjördis",
+     "Märta": "Märta",
+     "Oskar": "Oskar",
+     "Åke": "Åke",
+     "Åsa": "Åsa"
+    }
+   },
+   "extension": {
+    "elimination": false,
+    "show": "value"
+   }
+  },
+  "Kon": {
+   "label": "kön",
+   "category": {
+    "index": {
+     "2": 0,
+     "1": 1
+    },
+    "label": {
+     "2": "flickor",
+     "1": "pojkar"
+    }
+   },
+   "extension": {
+    "elimination": false,
+    "show": "value"
+   }
+  },
+  "ContentsCode": {
+   "label": "tabellinnehåll",
+   "category": {
+    "index": {
+     "000004F5": 0
+    },
+    "label": {
+     "000004F5": "Antal"
+    },
+    "unit": {
+     "000004F5": {
+      "base": "antal",
+      "decimals": 0
+     }
+    }
+   },
+   "extension": {
+    "elimination": false,
+    "refperiod": {
+     "000004F5": "Respektive namngivningsår"
+    },
+    "show": "value",
+    "measuringType": {
+     "000004F5": "Flow"
+    },
+    "priceType": {
+     "000004F5": "NotApplicable"
+    },
+    "adjustment": {
+     "000004F5": "None"
+    }
+   }
+  },
+  "Tid": {
+   "label": "år",
+   "category": {
+    "index": {
+     "1998": 0,
+     "2022": 1
+    },
+    "label": {
+     "1998": "1998",
+     "2022": "2022"
+    }
+   },
+   "extension": {
+    "elimination": false,
+    "show": "code"
+   }
+  }
+ },
+ "value": [
+  389,
+  539,
+  null,
+  null,
+  null,
+  null,
+  67,
+  211,
+  null,
+  74,
+  null,
+  null,
+  null,
+  14,
+  null,
+  null,
+  29,
+  181,
+  null,
+  null,
+  null,
+  null,
+  545,
+  165,
+  null,
+  null,
+  null,
+  25,
+  13,
+  null,
+  null,
+  null
+ ]
+}

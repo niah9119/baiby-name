@@ -1,143 +1,81 @@
-"""Tests for the SCB (Sweden) workbook normalizer.
+"""Tests for the Sweden (SCB) PxWeb normalizer."""
 
-The real SCB workbook puts headers on row 11 and data from row 14, with the
-Swedish and English name lists side by side and a column layout that changes
-between year ranges. These tests build synthetic sheets with that shape so the
-parsing rules are exercised without needing the 583 KB source file.
-"""
+import json
+from pathlib import Path
 
-import openpyxl
+import pandas as pd
 import pytest
 
-from pipeline.normalize_scb import (
-    _extract_year_from_sheet_name,
-    _get_column_indices,
-    _is_boys_sheet,
-    _is_girls_sheet,
-    _normalize_scb_sheet,
-    normalize_scb_excel,
+from pipeline import fetch_scb
+from pipeline.normalize_scb import _records_from_payload, normalize_scb_dataset, normalize_to_csv
+from tests.scb_fixtures import scb_cache, scb_metadata, scb_payload
+
+# SCB's own answer for eight names in 1998 and 2022, without its contact details.
+RECORDED = json.loads(
+    (Path(__file__).parent / "fixtures" / "scb_be0001nyfodda.json").read_text(encoding="utf-8")
 )
+EXPECTED = {
+    ("Oskar", "Boy", 1998, 545, 1), ("Björn", "Boy", 1998, 67, 2),
+    ("Björn", "Boy", 2022, 211, 1), ("Oskar", "Boy", 2022, 165, 2), ("Åke", "Boy", 2022, 25, 3),
+    ("Alice", "Girl", 1998, 389, 1), ("Märta", "Girl", 1998, 29, 2), ("Åsa", "Girl", 1998, 13, 3),
+    ("Alice", "Girl", 2022, 539, 1), ("Märta", "Girl", 2022, 181, 2), ("Estelle", "Girl", 2022, 74, 3),
+    ("Hjördis", "Girl", 2022, 14, 4),
+}
 
 
-HEADER_ROW = 11
-DATA_START_ROW = 14
+
+def test_the_recorded_response(tmp_path):
+    names = list(RECORDED["dimension"]["Tilltalsnamn"]["category"]["index"])
+    fetch_scb._write_json(fetch_scb.metadata_path(tmp_path), scb_metadata(names))
+    fetch_scb._write_json(fetch_scb.chunk_path(0, tmp_path), RECORDED)
+
+    output = normalize_to_csv(tmp_path, tmp_path / "out" / "scb_canonical.csv")
+
+    df = pd.read_csv(output)
+    assert list(df.columns) == ["name", "country", "sex", "year", "count", "rank"]
+    assert set(df["country"]) == {"SE"}
+    assert {tuple(r) for r in df.drop(columns="country").itertuples(index=False)} == EXPECTED
 
 
-def _build_sheet(wb, title, rows, num_cols=9, name_col=1, count_col=2):
-    """Create a sheet shaped like SCB's: headers on row 11, data from row 14.
-
-    `rows` is a list of (rank, name, count) written into the Swedish columns.
-    """
-    ws = wb.create_sheet(title)
-    for c in range(1, num_cols + 1):
-        ws.cell(row=HEADER_ROW, column=c, value=f"h{c}")
-    for offset, (rank, name, count) in enumerate(rows):
-        r = DATA_START_ROW + offset
-        ws.cell(row=r, column=1, value=rank)
-        ws.cell(row=r, column=name_col + 1, value=name)
-        ws.cell(row=r, column=count_col + 1, value=count)
-    return ws
+def test_ties_share_a_rank_within_a_year_and_sex(tmp_path):
+    scb_cache(tmp_path, {
+        ("Oskar", "1", "1998"): 545, ("Gustaf", "1", "1998"): 545, ("Knut", "1", "1998"): 10,
+        ("Alice", "2", "1998"): 700, ("Oskar", "1", "2022"): 20,
+    })
+    df = normalize_scb_dataset(tmp_path)
+    ranks = {(n, s, y): r for n, s, y, r in zip(df["name"], df["sex"], df["year"], df["rank"])}
+    assert ranks == {
+        ("Oskar", "Boy", 1998): 1, ("Gustaf", "Boy", 1998): 1, ("Knut", "Boy", 1998): 3,
+        ("Alice", "Girl", 1998): 1, ("Oskar", "Boy", 2022): 1,
+    }
 
 
-class TestSheetNaming:
-    def test_girls_sheet_recognised(self):
-        assert _is_girls_sheet("Flickor 1998")
-        assert not _is_boys_sheet("Flickor 1998")
-
-    def test_boys_sheet_recognised(self):
-        assert _is_boys_sheet("Pojkar 2021")
-        assert not _is_girls_sheet("Pojkar 2021")
-
-    def test_contents_sheet_is_neither(self):
-        assert not _is_girls_sheet("Innehåll")
-        assert not _is_boys_sheet("Innehåll")
-
-    def test_year_extracted(self):
-        assert _extract_year_from_sheet_name("Flickor 1998") == 1998
-        assert _extract_year_from_sheet_name("Pojkar 2021") == 2021
-
-    def test_year_missing_for_non_data_sheet(self):
-        assert _extract_year_from_sheet_name("Innehåll") is None
+def test_ranks_span_all_chunks(tmp_path):
+    counts = {(f"Name{i:04d}", "1", "1998"): 5000 - i for i in range(1500)}
+    scb_cache(tmp_path, counts)
+    df = normalize_scb_dataset(tmp_path)
+    assert list(df["rank"]) == list(range(1, 1501))
 
 
-class TestColumnLayout:
-    """The workbook changes layout across year ranges; each must map correctly."""
-
-    @pytest.mark.parametrize(
-        "num_cols,expected_name,expected_count",
-        [(9, 1, 2), (10, 1, 2), (11, 2, 3), (12, 2, 3), (13, 2, 3)],
-    )
-    def test_known_layouts(self, num_cols, expected_name, expected_count):
-        name_col, count_col, _, _ = _get_column_indices(num_cols)
-        assert (name_col, count_col) == (expected_name, expected_count)
-
-    def test_unknown_layout_raises(self):
-        with pytest.raises(ValueError):
-            _get_column_indices(3)
+def test_an_incomplete_download_is_refused(tmp_path):
+    """Without the missing chunk, names would vanish and every rank would be wrong."""
+    scb_cache(tmp_path, {(f"Name{i:04d}", "1", "1998"): 10 for i in range(1500)})
+    fetch_scb.chunk_path(0, tmp_path).unlink()
+    with pytest.raises(ValueError, match=r"chunks \[0\]"):
+        normalize_scb_dataset(tmp_path)
 
 
-class TestSheetNormalization:
-    def test_extracts_canonical_records(self):
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(1, "Alice", 706), (2, "Maja", 690)])
-
-        records = _normalize_scb_sheet(ws)
-
-        assert records == [
-            {"name": "Alice", "country": "SE", "sex": "Girl", "year": 2021,
-             "count": 706, "rank": 1},
-            {"name": "Maja", "country": "SE", "sex": "Girl", "year": 2021,
-             "count": 690, "rank": 2},
-        ]
-
-    def test_boys_sheet_maps_to_boy(self):
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Pojkar 2021", [(1, "Noah", 745)])
-
-        assert _normalize_scb_sheet(ws)[0]["sex"] == "Boy"
-
-    def test_tied_ranks_are_preserved(self):
-        """SCB repeats a rank when names tie; both rows must survive."""
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(10, "Ida", 749), (10, "Johanna", 749)])
-
-        records = _normalize_scb_sheet(ws)
-
-        assert [r["rank"] for r in records] == [10, 10]
-        assert {r["name"] for r in records} == {"Ida", "Johanna"}
-
-    def test_rows_without_a_name_are_skipped(self):
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(1, "Alice", 706), (2, None, 690)])
-
-        records = _normalize_scb_sheet(ws)
-
-        assert len(records) == 1
-        assert records[0]["name"] == "Alice"
-
-    def test_non_numeric_rank_is_skipped(self):
-        """Footnote rows sit below the data and must not become records."""
-        wb = openpyxl.Workbook()
-        ws = _build_sheet(wb, "Flickor 2021", [(1, "Alice", 706), ("Källa: SCB", "x", 1)])
-
-        records = _normalize_scb_sheet(ws)
-
-        assert len(records) == 1
+@pytest.mark.parametrize("suppressed", [None, ".."])
+def test_a_suppressed_cell_gives_no_row(suppressed):
+    payload = scb_payload(["Oskar"], {("Oskar", "1", "1998"): 545, ("Oskar", "1", "2022"): suppressed})
+    assert [(r["year"], r["count"]) for r in _records_from_payload(payload)] == [(1998, 545)]
 
 
-class TestWorkbookNormalization:
-    def test_combines_sheets_and_ignores_contents(self, tmp_path):
-        wb = openpyxl.Workbook()
-        wb.remove(wb.active)
-        wb.create_sheet("Innehåll").cell(row=1, column=1, value="contents")
-        _build_sheet(wb, "Flickor 2020", [(1, "Alice", 700)])
-        _build_sheet(wb, "Pojkar 2020", [(1, "Noah", 740)])
-        path = tmp_path / "scb.xlsx"
-        wb.save(path)
-
-        df = normalize_scb_excel(path)
-
-        assert len(df) == 2
-        assert set(df.columns) >= {"name", "country", "sex", "year", "count", "rank"}
-        assert set(df["sex"]) == {"Girl", "Boy"}
-        assert set(df["country"]) == {"SE"}
+def test_the_payloads_own_dimension_order_is_followed():
+    payload = scb_payload(["Gustaf"])
+    payload["id"] = ["ContentsCode", "Tid", "Kon", "Tilltalsnamn"]
+    payload["size"] = [1, 2, 2, 1]
+    payload["value"] = [None, None, 300, None]    # 2022, boys
+    assert _records_from_payload(payload) == [
+        {"name": "Gustaf", "country": "SE", "sex": "Boy", "year": 2022, "count": 300}
+    ]

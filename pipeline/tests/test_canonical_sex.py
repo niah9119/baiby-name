@@ -14,10 +14,12 @@ import pytest
 from pipeline.normalize import normalize_ssa_file
 from pipeline.normalize_dst import normalize_dst_file, DENMARK_COUNTRY_CODE
 from pipeline.normalize_ons import normalize_ons_excel, GIRLS_SHEET_NAME, BOYS_SHEET_NAME
-from pipeline.normalize_scb import normalize_scb_excel
 from pipeline.normalize_ssb import normalize_ssb_dataset
 import openpyxl
 import json
+
+from pipeline.normalize_scb import normalize_scb_dataset
+from tests.scb_fixtures import scb_cache
 
 
 CANONICAL_SEX_VALUES = {"Boy", "Girl"}
@@ -86,38 +88,10 @@ class TestCanonicalSexValues:
         assert set(df["sex"].unique()) == CANONICAL_SEX_VALUES
 
     def test_scb_sex_values_are_canonical(self, tmp_path):
-        """SCB should produce 'Boy' and 'Girl'."""
-        # Use the existing test helper pattern from test_normalize_scb.py
-        # to create a valid SCB Excel file
-        import openpyxl
+        """SCB should produce 'Boy' and 'Girl' from the Kon codes 1 and 2."""
+        scb_cache(tmp_path, {("Alice", "2", "1998"): 100, ("Bob", "1", "2022"): 100})
 
-        wb = openpyxl.Workbook()
-        wb.remove(wb.active)
-        ws = wb.create_sheet("Flickor 2020")
-        # Headers on row 11, data starts on row 14
-        # Layout for 13 columns: Rank, Extra, Name, Count, Per1000, None, Name(EN), Count(EN), Per1000(EN), Rank(EN), Extra, Extra, Extra
-        ws.cell(row=11, column=1, value="Rank")
-        ws.cell(row=11, column=2, value="Extra")
-        ws.cell(row=11, column=3, value="Namn")  # Swedish name column
-        ws.cell(row=11, column=4, value="Antal")  # Swedish count column
-        for c in range(5, 14):
-            ws.cell(row=11, column=c, value=f"Col{c}")
-
-        ws.cell(row=14, column=1, value=1)  # Rank
-        ws.cell(row=14, column=3, value="Alice")  # Name (column 3 for 13-col layout)
-        ws.cell(row=14, column=4, value=100)  # Count
-
-        ws = wb.create_sheet("Pojkar 2020")
-        for c in range(1, 14):
-            ws.cell(row=11, column=c, value=f"Col{c}")
-        ws.cell(row=14, column=1, value=1)
-        ws.cell(row=14, column=3, value="Bob")
-        ws.cell(row=14, column=4, value=100)
-
-        path = tmp_path / "scb.xlsx"
-        wb.save(path)
-
-        df = normalize_scb_excel(path)
+        df = normalize_scb_dataset(tmp_path)
 
         assert set(df["sex"].unique()) == CANONICAL_SEX_VALUES
 

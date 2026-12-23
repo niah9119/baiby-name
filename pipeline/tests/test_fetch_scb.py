@@ -1,98 +1,136 @@
-"""Tests for the Sweden (SCB) workbook fetch.
+"""Tests for the Sweden (SCB) PxWeb fetch. SCB is replaced by a fake that answers for the
+names it is asked for; no network."""
 
-The fetch is local-first: a workbook already on disk is reused, and the network is
-only touched when there is nothing local. These tests cover both paths plus the
-guards that stop an HTML error page being written out as if it were data.
-"""
-
+import json
 from unittest import mock
 
 import pytest
 from requests.exceptions import RequestException
 
-from pipeline.fetch_scb import (
-    MIN_PLAUSIBLE_SIZE,
-    SCB_WORKBOOK_FILENAME,
-    SCB_WORKBOOK_URL,
-    XLSX_CONTENT_TYPE,
-    download_scb_archive,
-    local_workbook,
-)
+from pipeline import fetch_scb
+from pipeline.fetch_scb import chunk_path, download_scb_dataset, load_dataset, metadata_path
+from tests.scb_fixtures import scb_metadata, scb_payload
 
 
-def _response(content=b"x" * MIN_PLAUSIBLE_SIZE, content_type=XLSX_CONTENT_TYPE):
-    r = mock.Mock()
-    r.content = content
-    r.headers = {"Content-Type": content_type}
-    r.raise_for_status = mock.Mock()
-    return r
+class FakeScb:
+    def __init__(self, names):
+        self.names = names
+        self.asked = []      # the names of every POST
+        self.pauses = []
+        self.answer = scb_payload
+        self.status = 200
+
+    def _response(self, body):
+        return mock.Mock(status_code=self.status, json=lambda: body)
+
+    def get(self, url, **kwargs):
+        assert url == fetch_scb.SCB_TABLE_URL
+        return self._response(scb_metadata(self.names))
+
+    def post(self, url, json, **kwargs):
+        assert url == fetch_scb.SCB_TABLE_URL
+        selection = {q["code"]: q["selection"] for q in json["query"]}
+        assert all(s["filter"] == "item" for s in selection.values())
+        assert selection["Kon"]["values"] == ["1", "2"]
+        assert selection["ContentsCode"]["values"] == ["000004F5"]
+        assert selection["Tid"]["values"] == ["1998", "2022"]
+        assert json["response"] == {"format": "json-stat2"}
+        names = selection["Tilltalsnamn"]["values"]
+        self.asked.append(names)
+        return self._response(self.answer(names))
+
+    def download(self, directory, **kwargs):
+        self.asked.clear()
+        download_scb_dataset(directory, sleep=self.pauses.append, **kwargs)
 
 
-class TestLocalWorkbook:
-    def test_absent_when_not_downloaded(self, tmp_path):
-        assert local_workbook(tmp_path) is None
-
-    def test_found_when_present(self, tmp_path):
-        (tmp_path / SCB_WORKBOOK_FILENAME).write_bytes(b"data")
-        assert local_workbook(tmp_path) == tmp_path / SCB_WORKBOOK_FILENAME
-
-    def test_empty_file_does_not_count(self, tmp_path):
-        (tmp_path / SCB_WORKBOOK_FILENAME).write_bytes(b"")
-        assert local_workbook(tmp_path) is None
+@pytest.fixture
+def scb(monkeypatch):
+    fake = FakeScb([f"Name{i:05d}" for i in range(2500)])
+    monkeypatch.setattr(fetch_scb.requests, "Session", lambda: fake)
+    return fake
 
 
-class TestDownload:
-    def test_reuses_local_copy_without_network(self, tmp_path):
-        existing = tmp_path / SCB_WORKBOOK_FILENAME
-        existing.write_bytes(b"already here")
+def test_2500_names_are_fetched_in_three_requests(scb, tmp_path):
+    scb.download(tmp_path)
 
-        with mock.patch("pipeline.fetch_scb.requests.get") as get:
-            result = download_scb_archive(output_dir=tmp_path)
+    assert [len(names) for names in scb.asked] == [1000, 1000, 500]
+    assert sum(scb.asked, []) == scb.names
+    assert len(scb.pauses) == 3 and min(scb.pauses) >= 1
+    assert len(load_dataset(tmp_path)) == 3
 
-        get.assert_not_called()
-        assert result == existing
-        assert existing.read_bytes() == b"already here"
 
-    def test_downloads_when_nothing_local(self, tmp_path):
-        with mock.patch("pipeline.fetch_scb.requests.get", return_value=_response()) as get:
-            result = download_scb_archive(output_dir=tmp_path)
+def test_a_complete_cache_is_reused(scb, tmp_path):
+    scb.download(tmp_path)
+    scb.download(tmp_path)
+    assert scb.asked == []
 
-        get.assert_called_once()
-        assert get.call_args[0][0] == SCB_WORKBOOK_URL
-        assert result.exists()
-        assert result.stat().st_size == MIN_PLAUSIBLE_SIZE
 
-    def test_force_redownloads_over_local_copy(self, tmp_path):
-        (tmp_path / SCB_WORKBOOK_FILENAME).write_bytes(b"stale")
+def test_force_downloads_everything_again(scb, tmp_path):
+    scb.download(tmp_path)
+    scb.download(tmp_path, force=True)
+    assert len(scb.asked) == 3
 
-        with mock.patch("pipeline.fetch_scb.requests.get", return_value=_response()) as get:
-            result = download_scb_archive(output_dir=tmp_path, force=True)
 
-        get.assert_called_once()
-        assert result.read_bytes() != b"stale"
+@pytest.mark.parametrize("content", [None, "", '{"id": ["Till', "{}", json.dumps(scb_payload(["Other"]))],
+                         ids=["missing", "empty", "truncated", "no data", "other names"])
+def test_a_bad_chunk_is_refused_and_downloaded_again(scb, tmp_path, content):
+    scb.download(tmp_path)
+    if content is None:
+        chunk_path(1, tmp_path).unlink()
+    else:
+        chunk_path(1, tmp_path).write_text(content)
 
-    def test_html_error_page_is_rejected(self, tmp_path):
-        """SCB moving the file would serve HTML; that must not be saved as a workbook."""
-        html = _response(content=b"<html>not found</html>" * 9000, content_type="text/html")
+    with pytest.raises(ValueError, match=r"chunks \[1\]"):
+        load_dataset(tmp_path)
+    scb.download(tmp_path)
 
-        with mock.patch("pipeline.fetch_scb.requests.get", return_value=html):
-            with pytest.raises(RequestException, match="Content-Type"):
-                download_scb_archive(output_dir=tmp_path)
+    assert scb.asked == [scb.names[1000:2000]]
+    assert len(load_dataset(tmp_path)) == 3
 
-        assert not (tmp_path / SCB_WORKBOOK_FILENAME).exists()
 
-    def test_truncated_body_is_rejected(self, tmp_path):
-        tiny = _response(content=b"too small")
+def test_a_truncated_metadata_file_is_downloaded_again(scb, tmp_path):
+    scb.download(tmp_path)
+    metadata_path(tmp_path).write_text('{"variables": [')
+    scb.download(tmp_path)
+    assert len(load_dataset(tmp_path)) == 3
 
-        with mock.patch("pipeline.fetch_scb.requests.get", return_value=tiny):
-            with pytest.raises(RequestException, match="too small"):
-                download_scb_archive(output_dir=tmp_path)
 
-        assert not (tmp_path / SCB_WORKBOOK_FILENAME).exists()
+def test_a_chunk_left_over_from_a_longer_name_list_is_ignored(scb, tmp_path):
+    scb.download(tmp_path)
+    scb.names = scb.names[:2000]
+    scb.download(tmp_path, force=True)
+    assert chunk_path(2, tmp_path).exists()
+    assert len(load_dataset(tmp_path)) == 2
 
-    def test_network_failure_is_surfaced(self, tmp_path):
-        with mock.patch(
-            "pipeline.fetch_scb.requests.get", side_effect=RequestException("boom")
-        ):
-            with pytest.raises(RequestException, match="Could not download"):
-                download_scb_archive(output_dir=tmp_path)
+
+def test_nothing_downloaded_yet(tmp_path):
+    with pytest.raises(ValueError, match="fetch_scb"):
+        load_dataset(tmp_path)
+
+
+def test_an_answer_for_other_names_is_not_cached(scb, tmp_path):
+    scb.answer = lambda names: scb_payload(names[:-1])
+    with pytest.raises(RequestException, match="names requested"):
+        scb.download(tmp_path)
+    assert not chunk_path(0, tmp_path).exists()
+
+
+def test_a_400_explains_the_cause(scb, tmp_path):
+    scb.download(tmp_path)
+    chunk_path(0, tmp_path).unlink()
+    scb.status = 400
+    with pytest.raises(RequestException, match="unknown name"):
+        scb.download(tmp_path)
+
+
+def test_another_table_is_rejected(scb, tmp_path, monkeypatch):
+    monkeypatch.setattr(scb, "names", [])
+    with pytest.raises(ValueError, match="Tilltalsnamn"):
+        scb.download(tmp_path)
+    assert not metadata_path(tmp_path).exists()
+
+
+def test_an_unreachable_ipv6_address_does_not_stall_the_fetch():
+    connect, _read = fetch_scb.TIMEOUT
+    assert connect <= 10
