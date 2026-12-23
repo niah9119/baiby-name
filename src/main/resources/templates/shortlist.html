@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:insert="layout :: head">
-    <title th:text="#{shortlist.title}">Shortlist - BaibyName</title>
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
+    <title th:text="#{shortlist.title} + ' - BaibyName'">Shortlist - BaibyName</title>
 </head>
 <body class="min-h-screen flex flex-col">
-    <!-- Outside #browse-content / the swapped fragment: see the #150 note in browse.html -->
     <th:block th:insert="~{layout :: navigation}"/>
 
     <main class="flex-grow">

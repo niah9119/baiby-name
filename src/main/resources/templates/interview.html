@@ -1,14 +1,18 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:insert="~{layout :: head}">
-    <title th:text="#{nav.interview}">BaibyName - Interview</title>
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
+    <title th:text="#{nav.interview} + ' - BaibyName'">BaibyName - Interview</title>
     <style>
         #chat-container {
             display: flex;
             flex-direction: column;
-            height: 80vh;
+            height: 50vh;
+            min-height: 20rem;
         }
         #chat-messages {
+            display: flex;
+            flex-direction: column;
             flex: 1;
             overflow-y: auto;
             padding: 1rem;
@@ -39,7 +43,6 @@
             font-size: 0.875rem;
             color: #166534;
         }
-        /* Message box and Send button use the same classes as the other forms (see login.html) */
         #chat-input-container {
             display: flex;
             gap: 0.5rem;
@@ -111,7 +114,7 @@
 
                 <!-- Chat Input -->
                 <div id="chat-input-container">
-                    <label for="chat-input" class="sr-only" th:text="#{chat.input.label}">Type your message...Message</label>
+                    <label for="chat-input" class="sr-only" th:text="#{chat.input.label}">Type your message...</label>
                     <input type="text" id="chat-input" class="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                            th:placeholder="#{chat.input.label}" autocomplete="off">
                     <button type="button" id="send-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"

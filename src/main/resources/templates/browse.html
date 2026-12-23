@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:include="layout :: head">
-    <title th:text="#{browse.title}">BaibyName - Browse Names</title>
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
+    <title th:text="#{browse.title} + ' - BaibyName'">BaibyName - Browse Names</title>
 </head>
 <body class="min-h-screen flex flex-col">
-    <!-- Outside #browse-content / the swapped fragment: see the #150 note in browse.html -->
+    <!-- Outside #browse-content, or a filter click would add a second menu -->
     <th:block th:insert="~{layout :: navigation}"/>
 
     <main class="flex-grow">

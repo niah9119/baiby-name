@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:include="layout :: head">
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
     <title th:text="#{index.title}">BaibyName</title>
     <meta name="description" content="Find the perfect baby name for your child. Browse thousands of names, filter by country and popularity.">
 </head>
 <body class="min-h-screen flex flex-col">
     <th:block th:insert="~{layout :: navigation}"/>
-
 
     <main class="flex-grow">
         <!-- Hero Section -->
