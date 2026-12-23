@@ -19,6 +19,7 @@ import openpyxl
 import json
 
 from pipeline.normalize_scb import normalize_scb_dataset
+from tests.scb_fixtures import scb_cache
 
 
 CANONICAL_SEX_VALUES = {"Boy", "Girl"}
@@ -88,26 +89,9 @@ class TestCanonicalSexValues:
 
     def test_scb_sex_values_are_canonical(self, tmp_path):
         """SCB should produce 'Boy' and 'Girl' from the Kon codes 1 and 2."""
-        names = ["Alice", "Bob"]
-        sexes = ["1", "2"]
-        years = ["1998", "2022"]
-        payload = {
-            "id": ["Tilltalsnamn", "Kon", "000004F5", "Tid"],
-            "size": [len(names), len(sexes), 1, len(years)],
-            "value": [v for _ in names for _ in sexes for v in (100, 100)],
-            "dimension": {
-                "Tilltalsnamn": {
-                    "category": {"index": {n: i for i, n in enumerate(names)}}
-                },
-                "Kon": {"category": {"index": {"1": 0, "2": 1}}},
-                "000004F5": {"category": {"index": {"000004F5": 0}}},
-                "Tid": {"category": {"index": {y: i for i, y in enumerate(years)}}},
-            },
-        }
-        path = tmp_path / "chunk-000.json"
-        path.write_text(json.dumps(payload))
+        scb_cache(tmp_path, {("Alice", "2", "1998"): 100, ("Bob", "1", "2022"): 100})
 
-        df = normalize_scb_dataset([path])
+        df = normalize_scb_dataset(tmp_path)
 
         assert set(df["sex"].unique()) == CANONICAL_SEX_VALUES
 

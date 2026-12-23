@@ -134,9 +134,13 @@ python -m pipeline.fetch_scb          # GETs the metadata, then POSTs 1,000-name
 4. **Spellings are separate**: Oscar and Oskar, Mohamed and Mohammed are distinct names
    ("Ingen namnsammanlagning"), unlike the old top-100 workbook. å, ä and ö pass through
    unchanged (json-stat2 is UTF-8; the CSV format would be Windows-1252).
-5. **It is slow.** A 1,000-name chunk (both sexes, 25 years) takes about 2.5 minutes;
-   2,900-name chunks hang for minutes. The fetch does one chunk at a time with a 3.5 s
-   pause (the API allows 30 calls per 10 s) and skips chunks already on disk.
+5. **Keep chunks small.** 1,000 names (both sexes, 25 years) take about 3 seconds; 2,900
+   names hung for minutes. The fetch sends one chunk at a time with a 1 s pause (the API
+   allows 30 calls per 10 s), about a minute in all.
+
+A cached chunk is reused only when it holds exactly the names and years the metadata lists,
+and the normalizer refuses an incomplete cache: a missing chunk would also make every rank
+wrong. `--force` downloads everything again.
 
 **SCB has stopped the name statistics**: 2022 is the last year. Children born 2021
 onwards are in Skatteverket's statistics portal (an interactive Qlik app, no export or
@@ -147,8 +151,17 @@ counts, ties sharing a rank, as for Norway.
 
 The old top-100 workbook ("Namn – nyfödda flickor och pojkar 1998–2021", marked
 "uppdateras ej") is no longer used: it held only 363 distinct names and stopped in
-2021, so any category filter returned almost nothing and "Common lately" was always
-empty. The parser was removed with it.
+2021. The parser was removed with it.
+
+**Replacing the workbook's rows.** `pipeline.load` skips rows that already exist, and the
+workbook merged spellings: its Oscar in 1998 (1,184) is Oscar (639) plus Oskar (545) here. A
+database that still has the workbook's rows must have them deleted first, or the two
+sources mix:
+
+```bash
+psql "$DATABASE_URL" -c "DELETE FROM name_stat USING country WHERE country.id = name_stat.country_id AND country.code = 'SE'"
+python -m pipeline.load --csv data/output/scb_canonical.csv
+```
 
 ### Norway (SSB) Importer
 
@@ -182,6 +195,11 @@ Both are covered by tests that fail if the behaviour regresses.
 null — the data genuinely starts in 1945. Ranks are not published, so they are computed per
 year and sex from the counts, with ties sharing a rank.
 
+The table includes only names borne by **at least 200 living people** ("Name list include
+first name used by at least 200 persons previous year"), and counts under 4 are hidden. That
+is why Norway has just 1,969 names, and why new, rare names never appear. It is still the
+best source SSB has.
+
 ### Denmark (DST) Importer
 
 Source: Statistics Denmark (DST) AJAX endpoint, which returns HTML tables of top-50
@@ -210,8 +228,9 @@ Using the wrong suffix returns an empty page.
 | Depth | **Top 25** per year/sex (1985-1992), **top 50** per year/sex (1993-2025) |
 | Total rows | **3,700** (41 years × 90.2 avg/year) |
 
-For comparison: USA all names from 1880, Norway 1,969 names from 1945 (the source lists
-only names with 200+ bearers), Sweden every registered spelling from 1998. DST's top-50 limitation is the source's design, not an importer constraint.
+For comparison: USA all names from 1880, Norway 1,969 names from 1945, Sweden
+every spelling above SCB's threshold from 1998. DST's top-50 limitation is the source's
+design, not an importer constraint.
 
 **Parsing notes:**
 - Two tables per year: `<caption>Pigenavne</caption>` (girls) and
@@ -229,9 +248,7 @@ Convert raw data to the canonical format (`name, country, sex, year, count, rank
 python -m pipeline.normalize --input-dir data/ssa/raw --output data/output/names_canonical.csv
 
 # Sweden (SCB) — one cached PxWeb chunk response per 1,000 names
-python -m pipeline.normalize_scb \
-    --input-dir "$SCB_DATA_DIR"/pxweb \
-    --output data/output/scb_canonical.csv
+python -m pipeline.normalize_scb --output data/output/scb_canonical.csv
 
 # Norway (SSB) — json-stat2 payload
 python -m pipeline.normalize_ssb \
@@ -327,8 +344,7 @@ After loading all 146 years into the database:
 
 ### Sweden (SCB) row counts
 
-From the full BE0001Nyfodda table (14 cached chunk responses + metadata, about 11 MB;
-the fetch takes ~35 minutes at one 1,000-name chunk every ~2.5 minutes):
+From the full BE0001Nyfodda table (14 chunk responses plus the metadata):
 
 | | |
 |---|---|
@@ -352,11 +368,15 @@ Spot checks (count, rank in that year):
 | Astrid | Girl | 101, rank 94 | 603, rank 1 |
 | Noah | Boy | 54, rank 121 | 624, rank 4 |
 
-All 363 names of the old top-100 workbook are present in the new source. Ranks differ
-from the workbook's for the same year because the workbook counted a name once per
-spelling ("Ingen namnsammanlagning" was introduced later): the workbook put Lucas at
-5 in 2021, the per-spelling table puts it at 23. The top names are the same (Simon,
-Anton, Alexander for boys; Astrid, Alma, Ella for girls in 2022).
+All 363 names of the old top-100 workbook are present. The top names are largely the same,
+but counts and ranks differ because the workbook merged spellings and this table does not:
+
+| | this table | workbook |
+|---|---|---|
+| Boys 1998 | Simon, Anton, Alexander, Erik | Filip, Erik, Oscar, Simon |
+| Girls 1998 | Emma, Julia, Amanda, Elin | Emma, Julia, Elin, Amanda |
+| Boys 2021 | William, Noah, Hugo, Liam | Noah, William, Liam, Hugo |
+| Girls 2021 | Alice, Alma, Selma, Elsa | Alice, Maja, Vera, Alma |
 
 ### Idempotency Verification
 
@@ -366,15 +386,14 @@ Running each load twice with the same data produces:
 |---|------|----------|---------|-------------|
 | USA (SSA) | First | 2,181,032 | 0 | 2,181,032 |
 | USA (SSA) | Second | 0 | 2,181,032 | 2,181,032 |
-| Sweden (SCB) | First | 4,814 | 0 | 4,814 |
-| Sweden (SCB) | Second | 0 | 4,814 | 4,814 |
+| Sweden (SCB) | First | 85,058 | 0 | 85,058 |
+| Sweden (SCB) | Second | 0 | 85,058 | 85,058 |
 | Norway (SSB) | First | 91,581 | 0 | 91,581 |
 | Norway (SSB) | Second | 0 | 91,581 | 91,581 |
 | England and Wales (ONS) | First | 363,707 | 0 | 363,707 |
 | England and Wales (ONS) | Second | 0 | 363,707 | 363,707 |
 
-Re-running does not duplicate rows. (The Sweden row is from the retired top-100 workbook;
-the PxWeb table has 85,058 rows.)
+Re-running does not duplicate rows.
 
 ### Norway (SSB) row counts
 

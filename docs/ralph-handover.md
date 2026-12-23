@@ -134,13 +134,10 @@ committed.
 | source | scripted download | notes |
 |---|---|---|
 | US SSA | **BLOCKED** (Akamai, 403 everywhere) | `names.zip` must be fetched by browser; now at `pipeline/data/ssa/raw` |
-| SE SCB | works via plain `curl` | .xlsx direct download; **PxWeb API is broken (400) — do not chase it** |
+| SE SCB | API responds 200/JSON | PxWeb table BE0001Nyfodda, see `pipeline/README.md` (the 400s seen in July 2026 are gone) |
 | NO SSB | API responds 200/JSON | |
 | DK DST | API responds 200/JSON | a `navn` table search returned 0 — find the real ids |
 | GB ONS | page responds 200 | file-download source like SSA — verify a real .xlsx early |
-
-SCB specifics: the .xlsx is 49 sheets (`Flickor`/`Pojkar` 1998–2021, top 100 per year/sex),
-already at `pipeline/data/scb/raw/scb-nyfodda-1998-2021.xlsx`. Full URL is in the #4 comments.
 
 
 ## Leftover stashes in the agent clone (2026-08-03)

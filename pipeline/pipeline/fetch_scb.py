@@ -15,12 +15,15 @@ How the API behaves (verified against the live endpoint):
   for the item filters. The response is json-stat2 with the dimensions ordered
   [Tilltalsnamn, Kon, ContentsCode, Tid]; suppressed cells (a name below SCB's
   threshold) come back as null in json-stat2 and as ".." in CSV.
-* A chunk of 1,000 names x 2 sexes x 25 years takes about 2.5 minutes, so the
-  throttle is generous: one call at a time, with a pause between them (the API
-  allows 30 calls per 10 s).
+* A chunk of 1,000 names x 2 sexes x 25 years takes about 3 seconds; a chunk of 2,900
+  names hung for minutes. The API allows 30 calls per 10 s.
+* The host also has IPv6 addresses. Where IPv6 does not work, every request waits for
+  them to time out before trying IPv4, hence the short connect timeout and the single
+  session, which keeps its connection open between chunks.
 """
 
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -48,18 +51,12 @@ COUNT_CODE = "000004F5"
 
 # 1,000 names per request is what the API handles quickly; larger chunks stall.
 CHUNK_SIZE = 1000
-# The live API asks for at most 30 calls per 10 s; we stay far below that.
-MIN_SECONDS_BETWEEN_CALLS = 3.5
-REQUEST_TIMEOUT = 900
-
+SECONDS_BETWEEN_CALLS = 1
+TIMEOUT = (5, 120)  # connect, read
 # Deliberately generic (see #167).
-USER_AGENT = os.environ.get(
-    "SCB_USER_AGENT", "baiby-name-pipeline/1.0 (+https://github.com/baiby-name)"
-)
+USER_AGENT = os.environ.get("SCB_USER_AGENT", "newborn-name-statistics-import/0.1")
 
 HEADERS = {"User-Agent": USER_AGENT}
-
-METADATA_FILENAME = "metadata.json"
 
 
 def raw_dir(output_dir: Optional[Path] = None) -> Path:
@@ -73,31 +70,66 @@ def chunk_path(index: int, output_dir: Optional[Path] = None) -> Path:
 
 
 def metadata_path(output_dir: Optional[Path] = None) -> Path:
-    return raw_dir(output_dir) / METADATA_FILENAME
+    return raw_dir(output_dir) / "metadata.json"
 
 
-def load_name_codes(output_dir: Optional[Path] = None) -> list[str]:
-    """Read the Tilltalsnamn codes from the cached metadata.
+def _read_json(path: Path) -> Optional[dict]:
+    """The cached JSON document, or None when it is missing or unreadable."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    """Write through a temporary file, so an interrupted run leaves no partial cache."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".part")
+    partial.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    partial.replace(path)
+
+
+def _planned_chunks(meta: dict) -> tuple[list[list[str]], list[str]]:
+    """The name chunks and the years that make up the whole table."""
+    return (
+        chunk_names(_dimension_codes(meta, NAME_DIMENSION)),
+        _dimension_codes(meta, YEAR_DIMENSION),
+    )
+
+
+def _holds(payload: Optional[dict], names: list[str], years: list[str]) -> bool:
+    """Whether a json-stat2 payload is the complete answer for these names and years."""
+    try:
+        dimension = payload["dimension"]
+        return (
+            set(dimension[NAME_DIMENSION]["category"]["index"]) == set(names)
+            and set(dimension[YEAR_DIMENSION]["category"]["index"]) == set(years)
+            and set(dimension[SEX_DIMENSION]["category"]["index"]) == {BOY_CODE, GIRL_CODE}
+            and len(payload["value"]) == math.prod(payload["size"])
+        )
+    except (KeyError, TypeError):
+        return False
+
+
+def load_dataset(output_dir: Optional[Path] = None) -> list[dict]:
+    """Every chunk of the table, read from the cache.
 
     Raises:
-        FileNotFoundError: the metadata has not been downloaded yet.
-        ValueError: the metadata does not describe the expected table.
+        ValueError: the cache is incomplete. A missing chunk would otherwise mean missing
+            names and wrong ranks for all the others.
     """
-    path = metadata_path(output_dir)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"{path} not found; run `python -m pipeline.fetch_scb` first"
+    meta = _read_json(metadata_path(output_dir))
+    if meta is None:
+        raise ValueError("No SCB metadata found; run `python -m pipeline.fetch_scb` first")
+    chunks, years = _planned_chunks(meta)
+    payloads = [_read_json(chunk_path(i, output_dir)) for i in range(len(chunks))]
+    bad = [i for i, names in enumerate(chunks) if not _holds(payloads[i], names, years)]
+    if bad:
+        raise ValueError(
+            f"SCB chunks {bad} are missing or do not match the metadata; "
+            "run `python -m pipeline.fetch_scb` again"
         )
-    meta = json.loads(path.read_text(encoding="utf-8"))
-    return _dimension_codes(meta, NAME_DIMENSION, origin=path)
-
-
-def load_cached_chunks(output_dir: Optional[Path] = None) -> list[Path]:
-    """Every cached chunk response, in chunk order."""
-    directory = raw_dir(output_dir)
-    if not directory.is_dir():
-        return []
-    return sorted(directory.glob("chunk-*.json"))
+    return payloads
 
 
 def chunk_names(names: list[str], chunk_size: int = CHUNK_SIZE) -> list[list[str]]:
@@ -135,103 +167,77 @@ def build_query(chunk: list[str], years: list[str]) -> dict:
     }
 
 
-def download_metadata(output_dir: Optional[Path] = None, force: bool = False) -> Path:
-    """GET the table metadata (the list of every name code), reusing a local copy."""
-    target = metadata_path(output_dir)
-    if target.exists() and target.stat().st_size > 0 and not force:
-        print(f"Using local metadata: {target}")
-        return target
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    print(f"Downloading SCB metadata from {SCB_TABLE_URL}")
-    response = requests.get(SCB_TABLE_URL, timeout=120, headers=HEADERS)
-    response.raise_for_status()
-    payload = response.json()
-    _validate_metadata(payload, origin=SCB_TABLE_URL)
-    target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    print(f"Wrote {target.stat().st_size} bytes to {target}")
-    return target
-
-
-def _validate_metadata(payload: dict, origin: str) -> None:
-    """Raise unless the metadata lists the name dimension."""
-    _dimension_codes(payload, NAME_DIMENSION, origin=origin)
-
-
-def _dimension_codes(meta: dict, code: str, origin) -> list[str]:
-    """The values of one variable in a PxWeb metadata document."""
+def _dimension_codes(meta: dict, code: str) -> list[str]:
+    """The values of one variable in the table metadata."""
     for variable in meta.get("variables", []):
         if variable.get("code") == code and variable.get("values"):
             return list(variable["values"])
-    raise ValueError(
-        f"{origin} has no {code} dimension; is the table still BE0001Nyfodda?"
-    )
+    raise ValueError(f"SCB metadata has no {code} dimension; is the table still BE0001Nyfodda?")
+
+
+def download_metadata(
+    session: requests.Session, output_dir: Optional[Path] = None, force: bool = False
+) -> dict:
+    """GET the table metadata (every name code and year), reusing a local copy."""
+    target = metadata_path(output_dir)
+    meta = None if force else _read_json(target)
+    if meta is not None:
+        print(f"Using local metadata: {target}")
+        return meta
+
+    print(f"Downloading SCB metadata from {SCB_TABLE_URL}")
+    response = session.get(SCB_TABLE_URL, timeout=TIMEOUT, headers=HEADERS)
+    response.raise_for_status()
+    meta = response.json()
+    _planned_chunks(meta)  # raises when this is not the expected table
+    _write_json(target, meta)
+    return meta
 
 
 def download_chunk(
-    chunk: list[str], years: list[str], index: int, output_dir: Optional[Path] = None
-) -> Path:
+    session: requests.Session,
+    names: list[str],
+    years: list[str],
+    index: int,
+    output_dir: Optional[Path] = None,
+) -> None:
     """POST one chunk and cache the json-stat2 response."""
-    target = chunk_path(index, output_dir)
-    print(f"Downloading SCB chunk {index} ({len(chunk)} names)")
-    response = requests.post(
-        SCB_TABLE_URL, json=build_query(chunk, years), timeout=REQUEST_TIMEOUT,
-        headers=HEADERS,
+    print(f"Downloading SCB chunk {index} ({len(names)} names)")
+    response = session.post(
+        SCB_TABLE_URL, json=build_query(names, years), timeout=TIMEOUT, headers=HEADERS
     )
     if response.status_code == 400:
         raise RequestException(
             f"SCB rejected chunk {index} (400). One unknown name fails the whole "
-            "request; re-download the metadata, as its codes are the only names "
-            "the API accepts."
+            "request; refresh the name list with --force."
         )
     response.raise_for_status()
     payload = response.json()
-    if "value" not in payload or "dimension" not in payload:
+    if not _holds(payload, names, years):
         raise RequestException(
-            f"SCB chunk {index} is missing 'value'/'dimension' -- not json-stat2"
+            f"SCB's answer to chunk {index} is not json-stat2 for the names requested"
         )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    print(f"Wrote {target.stat().st_size} bytes to {target}")
-    return target
+    _write_json(chunk_path(index, output_dir), payload)
 
 
 def download_scb_dataset(
     output_dir: Optional[Path] = None, force: bool = False, sleep=time.sleep
-) -> list[Path]:
-    """Download the whole BE0001Nyfodda table, reusing cached chunks.
+) -> None:
+    """Download the whole BE0001Nyfodda table, one chunk at a time.
 
-    GETs the metadata once, then POSTs the names in chunks of at most CHUNK_SIZE,
-    one at a time with a pause in between. Chunks already on disk are skipped.
-
-    Returns:
-        The path of every chunk response, in chunk order.
+    Chunks already on disk are skipped when they hold the names and years the metadata
+    lists; anything else is downloaded again.
     """
-    download_metadata(output_dir=output_dir, force=force)
-    names = load_name_codes(output_dir)
-    years = _load_years(output_dir)
-    chunks = chunk_names(names)
-    already = {p.name for p in load_cached_chunks(output_dir)}
-    print(f"{len(names)} names in {len(chunks)} chunks of at most {CHUNK_SIZE}")
+    session = requests.Session()
+    chunks, years = _planned_chunks(download_metadata(session, output_dir, force))
+    print(f"{sum(map(len, chunks))} names in {len(chunks)} chunks of at most {CHUNK_SIZE}")
 
-    results: list[Path] = []
-    for index, chunk in enumerate(chunks):
-        target = chunk_path(index, output_dir)
-        if target.name in already and not force:
-            print(f"Using local chunk {index}: {target}")
-            results.append(target)
+    for index, names in enumerate(chunks):
+        if not force and _holds(_read_json(chunk_path(index, output_dir)), names, years):
+            print(f"Using local chunk {index}")
             continue
-        results.append(download_chunk(chunk, years, index, output_dir=output_dir))
-        if index + 1 < len(chunks):
-            sleep(MIN_SECONDS_BETWEEN_CALLS)
-    return results
-
-
-def _load_years(output_dir: Optional[Path] = None) -> list[str]:
-    """The Tid codes from the cached metadata, in metadata order."""
-    path = metadata_path(output_dir)
-    meta = json.loads(path.read_text(encoding="utf-8"))
-    return _dimension_codes(meta, YEAR_DIMENSION, origin=path)
+        sleep(SECONDS_BETWEEN_CALLS)
+        download_chunk(session, names, years, index, output_dir)
 
 
 if __name__ == "__main__":

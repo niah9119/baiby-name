@@ -14,20 +14,19 @@ The source has no rank, so ranks are computed per year and sex from the counts,
 with ties sharing a rank the way the SSB importer does.
 """
 
-import json
 from pathlib import Path
 from typing import Optional
 
 import pandas as pd
 
-from .config import OUTPUT_DIR, SCB_DATA_DIR, SWEDEN_COUNTRY_CODE
+from .config import OUTPUT_DIR, SWEDEN_COUNTRY_CODE
 from .fetch_scb import (
     BOY_CODE,
     GIRL_CODE,
     NAME_DIMENSION,
     SEX_DIMENSION,
     YEAR_DIMENSION,
-    load_cached_chunks,
+    load_dataset,
 )
 
 DEFAULT_OUTPUT = OUTPUT_DIR / "scb_canonical.csv"
@@ -101,26 +100,13 @@ def _records_from_payload(payload: dict) -> list[dict]:
     return records
 
 
-def normalize_scb_dataset(
-    file_paths: Optional[list[Path]] = None,
-) -> pd.DataFrame:
-    """Normalize the cached chunk responses to the canonical shape.
+def normalize_scb_dataset(input_dir: Optional[Path] = None) -> pd.DataFrame:
+    """Normalize the cached table to the canonical shape.
 
-    Ranks are computed per year and sex from the counts. Ties share a rank ("min"
-    method), matching the SSB importer.
+    `input_dir` is the directory fetch_scb downloaded into. Ranks are computed per year
+    and sex from the counts. Ties share a rank ("min" method), matching the SSB importer.
     """
-    paths = file_paths if file_paths is not None else load_cached_chunks()
-    if not paths:
-        raise ValueError(
-            "No SCB chunk responses found; run `python -m pipeline.fetch_scb` first"
-        )
-
-    records: list[dict] = []
-    for path in paths:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        found = _records_from_payload(payload)
-        print(f"{path.name}: {len(found)} records")
-        records.extend(found)
+    records = [r for payload in load_dataset(input_dir) for r in _records_from_payload(payload)]
 
     df = pd.DataFrame(records, columns=COLUMNS[:5])
     if df.empty:
@@ -136,10 +122,10 @@ def normalize_scb_dataset(
 
 
 def normalize_to_csv(
-    file_paths: Optional[list[Path]] = None, output: Optional[Path] = None
+    input_dir: Optional[Path] = None, output: Optional[Path] = None
 ) -> Path:
     """Normalize the cached chunks and write the canonical CSV."""
-    df = normalize_scb_dataset(file_paths)
+    df = normalize_scb_dataset(input_dir)
     target = Path(output) if output else DEFAULT_OUTPUT
     target.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(target, index=False)
@@ -160,12 +146,12 @@ if __name__ == "__main__":
         description="Normalize the SCB PxWeb responses to canonical CSV"
     )
     parser.add_argument(
-        "--input-dir", type=str, help="Directory with the cached chunk responses"
+        "--input-dir", type=str, help="Directory fetch_scb downloaded into"
     )
     parser.add_argument("--output", type=str, help="Output CSV path")
     args = parser.parse_args()
 
-    paths = None
-    if args.input_dir:
-        paths = sorted(Path(args.input_dir).glob("chunk-*.json"))
-    normalize_to_csv(file_paths=paths, output=Path(args.output) if args.output else None)
+    normalize_to_csv(
+        input_dir=Path(args.input_dir) if args.input_dir else None,
+        output=Path(args.output) if args.output else None,
+    )
