@@ -188,6 +188,10 @@ def build_record(
     return record
 
 
+# Statuses a reviewer gives a draft (review_descriptions.py). Drafting never replaces these.
+DECISIONS = ("approve", "reject")
+
+
 class DraftFile:
     """A JSON Lines file holding at most one record per name."""
 
@@ -218,6 +222,11 @@ class DraftFile:
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
+    def save_all(self, records: Iterable[dict]) -> None:
+        """Save many records in one write, so an interruption leaves all or none of them."""
+        self.records.update({r["name"]: r for r in records})
+        self._rewrite()
+
     def _rewrite(self) -> None:
         temp = self.path.with_suffix(".tmp")
         temp.write_text(
@@ -235,10 +244,14 @@ def draft_all(
     model: str = LLM_MODEL,
     redo: bool = False,
 ) -> dict[str, int]:
-    """Draft every name that has no record yet. Stops on the first network or LLM failure."""
+    """Draft every name that has no record yet. Stops on the first network or LLM failure.
+
+    ``redo`` also replaces existing records, except those a reviewer has decided on.
+    """
     counts = {"draft": 0, "skipped": 0, "kept": 0}
     for name in names:
-        if name in drafts.records and not redo:
+        existing = drafts.records.get(name)
+        if existing and (not redo or existing["status"] in DECISIONS):
             counts["kept"] += 1
             continue
         record = build_record(name, client, llm, model)
@@ -256,7 +269,7 @@ def main() -> None:
     parser.add_argument("--since", type=int, default=DEFAULT_SINCE, help="First year counted")
     parser.add_argument("--stats-dir", type=Path, default=OUTPUT_DIR, help="Canonical CSVs")
     parser.add_argument("--output", type=Path, default=DRAFTS_PATH)
-    parser.add_argument("--redo", action="store_true", help="Replace existing records")
+    parser.add_argument("--redo", action="store_true", help="Replace existing records, except approved and rejected ones")
     args = parser.parse_args()
 
     names = args.names or select_names(canonical_csvs(args.stats_dir), args.limit, args.since)

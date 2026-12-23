@@ -23,6 +23,7 @@ pipeline/
 │   ├── select_names.py     # Choose the most common names for descriptions
 │   ├── fetch_wiktionary.py # Origin facts for a name, from Wiktionary
 │   ├── draft_descriptions.py # Draft origin and meaning texts for review
+│   ├── review_descriptions.py # Sample, error rate and reviewed load of drafts
 │   ├── load.py             # Load into PostgreSQL (idempotent)
 │   └── config.py           # Configuration
 └── tests/                  # Tests
@@ -297,13 +298,88 @@ It needs an OpenAI-compatible LLM server, set with `LLM_ENDPOINT` (default
 - **Time:** Wiktionary allows 15-20 requests a minute, so the step sends one every 4 seconds
   and the full run takes several hours. Pages are cached in `data/wiktionary/raw`. A network
   or LLM failure stops the run; start it again and it continues where it stopped.
-  `--redo` replaces existing records.
+  `--redo` replaces existing records, except approved and rejected ones.
 - **Identification:** Wikimedia asks clients to identify themselves. Set
   `WIKIMEDIA_USER_AGENT` to add contact details; do not commit them.
 
 Wiktionary text is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), so the
 texts are too: credit the source and share them under the same licence. Every record keeps
 the permanent link and licence (`source_url`, `source_licence`) for the page to show.
+
+### Reviewing and Loading Origin and Meaning Texts
+
+This is the import step ADR 0001 requires: no LLM-written text reaches the database until a
+person has approved it. `pipeline.review_descriptions` works on `data/descriptions/drafts.jsonl`
+(`--drafts` to use another file) and only `load` touches the database.
+
+**1. Pick a sample and check it against an independent source.**
+
+```bash
+python -m pipeline.review_descriptions select-sample --count 100 --seed 1 \
+    --output data/descriptions/sample-1.json
+```
+
+Each entry has the text, the Wiktionary facts and link it was written from, and two fields to
+fill in: `verdict`, which must be `"correct"` or `"wrong"`, and an optional `note`. A text that
+is partly wrong is wrong. The same seed and drafts give the same sample. An existing file is
+never overwritten, so verdicts can't be lost by running the command again.
+
+**2. Report the error rate.**
+
+```bash
+python -m pipeline.review_descriptions error-rate --sample data/descriptions/sample-1.json
+```
+
+```
+Checked 100 of 100: 97 correct, 3 wrong.
+Error rate: 3.0% (95% confidence interval 1.0% - 8.5%).
+```
+
+Any other verdict is an error, so a typo can't make the rate look better. Record the rate on
+the tracking issue and decide whether it is good enough. If not, fix the drafting step and
+draft again before going on.
+
+**3. Decide.**
+
+```bash
+python -m pipeline.review_descriptions apply-sample --sample data/descriptions/sample-1.json
+python -m pipeline.review_descriptions approve-rest --sample data/descriptions/sample-1.json
+```
+
+`apply-sample` approves the texts marked correct and rejects those marked wrong. `approve-rest`
+approves **every** remaining draft without anyone reading it, so run it only if the error rate
+is good enough. It refuses while a sampled text is unchecked or undecided, and notes the
+sample's result on each record it approves.
+
+Set or change the decision for single names with `decide`:
+
+```bash
+python -m pipeline.review_descriptions decide reject Elsa Marie --note "wrong origin"
+```
+
+`decide draft Elsa` takes a decision back. That is also how to have a rejected text drafted
+again: `draft_descriptions --redo` leaves approved and rejected records alone.
+
+**4. Load the approved texts.**
+
+```bash
+export DATABASE_URL="postgresql://user:password@localhost:5432/baibyname"
+python -m pipeline.review_descriptions load
+```
+
+```
+Loaded 1764 new, 0 overwritten, 0 removed.
+Skipped 234 not approved, 0 already loaded.
+Unmatched, no such name in given_name: 2 - Xyz, Qwe
+```
+
+- Everything is loaded in one transaction: if anything fails, the database is unchanged.
+- Loading again adds nothing. If the database has another version of a text, it is kept and
+  reported; `--overwrite` replaces it.
+- Names missing from `given_name` are reported, never created.
+- `reviewed_at` is the time of the decision, not of the load.
+- A text rejected after it was loaded stays on the site and is reported. `--remove-rejected`
+  deletes it.
 
 ## Real Download Row Counts
 
