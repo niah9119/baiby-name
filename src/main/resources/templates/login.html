@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:insert="layout :: head">
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
     <title th:text="#{login.title}">Log in - BaibyName</title>
 </head>
 <body>

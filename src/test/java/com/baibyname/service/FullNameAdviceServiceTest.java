@@ -16,6 +16,7 @@ import com.baibyname.repository.GivenNameRepository;
 import com.baibyname.repository.ShortlistEntryRepository;
 import com.baibyname.repository.ShortlistMemberRepository;
 import com.baibyname.repository.ShortlistRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.MessageSource;
@@ -85,7 +86,9 @@ class FullNameAdviceServiceTest {
         SecurityContextHolder.setContext(securityContext);
     }
 
-    private void clearAuthentication() {
+    /** The login is kept per thread, so one left behind would log in the next test class. */
+    @AfterEach
+    void clearAuthentication() {
         SecurityContextHolder.clearContext();
     }
 

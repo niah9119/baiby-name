@@ -1,5 +1,6 @@
 package com.baibyname.controller;
 
+import com.baibyname.config.AdConfig;
 import com.baibyname.domain.Country;
 import com.baibyname.domain.GivenName;
 import com.baibyname.domain.NameStat;
@@ -43,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - Ads are shown to consenting logged-in users
  * - Ads are not shown to declined users
  * - Ads are not shown to anonymous users without consent cookie
- * - Empty states are distinct (consent required vs slot not configured)
+ * - Empty states are distinct (consent required vs nothing for an unconfigured slot)
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -54,6 +55,9 @@ class AdRenderingTest {
     @Container
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+
+    @Autowired
+    private AdConfig adConfig;
 
     @Autowired
     private CountryRepository countryRepository;
@@ -190,36 +194,41 @@ class AdRenderingTest {
         assertThat(responseHtml).doesNotContain("push({})");
     }
 
+    /** The slot IDs live on a shared bean, so the test clears one and puts it back. */
     @Test
-    void emptyStateShowsSlotNotConfiguredWhenSlotMissing() throws Exception {
-        // Setup: Use a different page that has the between-browse-pages slot
+    void unconfiguredSlotRendersNothing() throws Exception {
         GivenName testName = new GivenName();
         testName.setName("SlotConfigTest" + System.nanoTime());
         testName.setCreatedAt(OffsetDateTime.now());
         givenNameRepository.save(testName);
 
-        NameStat stat = new NameStat();
-        stat.setGivenName(testName);
-        stat.setCountry(sweden);
-        stat.setSex("Boy");
-        stat.setYear(2023);
-        stat.setCount(100);
-        stat.setRank(50);
-        stat.setCreatedAt(OffsetDateTime.now());
-        nameStatRepository.save(stat);
+        AdConfig.SlotConfig slot = adConfig.getOnNameLandingPage();
+        String slotId = slot.getId();
+        String configured = namePageBody(testName);
+        String unconfigured;
+        slot.setId("");
+        try {
+            unconfigured = namePageBody(testName);
+        } finally {
+            slot.setId(slotId);
+        }
 
-        // Clear authentication for anonymous access
-        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        // The same request does show an ad when the slot has an ID.
+        assertThat(configured).contains("data-ad-slot=\"" + slotId + "\"");
+        assertThat(unconfigured)
+                .doesNotContain("data-ad-slot")
+                .doesNotContain("ad-slot-empty")
+                .doesNotContain("not configured");
+    }
 
-        // Act: Get the page (it should have the between-browse-pages slot configured)
-        String responseHtml = mockMvc.perform(get("/browse"))
+    /** The body of a name page as a consenting visitor; the head's styles name the ad classes. */
+    private String namePageBody(GivenName name) throws Exception {
+        String consent = "{\"cookies\":true,\"processing\":true,\"marketing\":true}";
+        String html = mockMvc.perform(get("/names/" + name.getName())
+                        .cookie(new jakarta.servlet.http.Cookie("baibyname_consent", consent)))
                 .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-
-        // Assert: The slot is configured (via @DynamicPropertySource), so it won't show
-        // the "slot not configured" message. This test just verifies the page renders.
+                .andReturn().getResponse().getContentAsString();
+        return html.substring(html.indexOf("<body"));
     }
 
     @Test

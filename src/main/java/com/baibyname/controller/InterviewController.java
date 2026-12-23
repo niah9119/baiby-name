@@ -127,13 +127,12 @@ public class InterviewController {
      * </ul>
      *
      * @param message the user message
-     * @param locale the current locale for system prompt language
+     * @param locale the visitor's chosen language, which the assistant answers in
      * @return a flux of streamed responses
      */
     @GetMapping(value = "/stream", produces = "text/event-stream")
     @ResponseBody
-    public Flux<String> streamChat(@RequestParam String message,
-                                   @RequestParam(defaultValue = "en") Locale locale) {
+    public Flux<String> streamChat(@RequestParam String message, Locale locale) {
         ChatCompletionRequest request = ChatCompletionRequest.builder()
             .messages(List.of(
                 ChatMessage.system(buildSystemPrompt(locale, filterStateService.getState())),

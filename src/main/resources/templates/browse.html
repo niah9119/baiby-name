@@ -1,9 +1,13 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:include="layout :: head">
-    <title th:text="#{browse.title}">BaibyName - Browse Names</title>
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
+    <title th:text="#{browse.title} + ' - BaibyName'">BaibyName - Browse Names</title>
 </head>
-<body>
+<body class="min-h-screen flex flex-col">
+    <!-- Outside #browse-content, or a filter click would add a second menu -->
+    <th:block th:insert="~{layout :: navigation}"/>
+
     <main class="flex-grow">
         <!-- The fragment and the HTMX target are the same element, swapped with outerHTML.
              Anything the target contains must also be inside the fragment, or a partial
@@ -371,6 +375,8 @@
             </div>
         </div>
     </main>
+
+    <th:block th:insert="~{layout :: footer}"/>
 
     <!-- HTMX Script Configuration -->
     <script>

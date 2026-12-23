@@ -1,9 +1,12 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:insert="layout :: head">
-    <title th:text="#{shortlist.title}">Shortlist - BaibyName</title>
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
+    <title th:text="#{shortlist.title} + ' - BaibyName'">Shortlist - BaibyName</title>
 </head>
-<body>
+<body class="min-h-screen flex flex-col">
+    <th:block th:insert="~{layout :: navigation}"/>
+
     <main class="flex-grow">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             <!-- The fragment and the HTMX target are the same element, swapped with outerHTML.
@@ -108,6 +111,8 @@
             </div>
         </div>
     </main>
+
+    <th:block th:insert="~{layout :: footer}"/>
 
     <!-- HTMX Script Configuration -->
     <script>

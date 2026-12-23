@@ -1,45 +1,12 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:include="layout :: head">
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
     <title th:text="#{index.title}">BaibyName</title>
     <meta name="description" content="Find the perfect baby name for your child. Browse thousands of names, filter by country and popularity.">
 </head>
-<body>
-    <!-- Navigation -->
-    <nav class="bg-white shadow-sm">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex justify-between h-16">
-                <div class="flex">
-                    <div class="flex-shrink-0 flex items-center">
-                        <a href="/" class="font-bold text-xl text-blue-600">
-                            <i class="fa-solid fa-child-reaching mr-2"></i>BaibyName
-                        </a>
-                    </div>
-                    <div class="hidden sm:ml-6 sm:flex sm:space-x-8">
-                        <a th:href="@{/browse}" class="nav-link" th:text="#{nav.browse}">Browse</a>
-                        <a th:href="@{/interview}" class="nav-link" th:text="#{nav.interview}">Interview</a>
-                        <a th:href="@{/shortlist}" class="nav-link" th:text="#{nav.shortlist}">Shortlist</a>
-                        <a th:href="@{/advice}" class="nav-link" th:if="${authenticated}" th:text="#{nav.advice}">Advice</a>
-                    </div>
-                </div>
-                <div class="hidden sm:ml-6 sm:flex sm:items-center">
-                    <div class="ml-3 relative" th:unless="${authenticated}">
-                        <a th:href="@{/login}" class="btn-secondary" th:text="#{nav.login}">
-                            <i class="fa-solid fa-user mr-2"></i>Log in
-                        </a>
-                    </div>
-                    <div class="ml-3 relative" th:if="${authenticated}">
-                        <span class="text-gray-600 px-3 py-2 text-sm" th:text="#{nav.hello}">
-                            Hello,
-                        </span>
-                        <a th:href="@{/account}" class="btn-secondary" th:text="#{nav.account}">
-                            <i class="fa-solid fa-user mr-2"></i>Account
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </nav>
+<body class="min-h-screen flex flex-col">
+    <th:block th:insert="~{layout :: navigation}"/>
 
     <main class="flex-grow">
         <!-- Hero Section -->
@@ -104,5 +71,7 @@
             </div>
         </div>
     </main>
+
+    <th:block th:insert="~{layout :: footer}"/>
 </body>
 </html>

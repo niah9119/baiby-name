@@ -1,14 +1,18 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
-<head th:insert="~{layout :: head}">
-    <title th:text="#{nav.interview}">BaibyName - Interview</title>
+<head>
+    <th:block th:insert="~{layout :: common-head}"/>
+    <title th:text="#{nav.interview} + ' - BaibyName'">BaibyName - Interview</title>
     <style>
         #chat-container {
             display: flex;
             flex-direction: column;
-            height: 80vh;
+            height: 50vh;
+            min-height: 20rem;
         }
         #chat-messages {
+            display: flex;
+            flex-direction: column;
             flex: 1;
             overflow-y: auto;
             padding: 1rem;
@@ -48,22 +52,6 @@
         }
         #chat-input {
             flex: 1;
-            padding: 0.75rem;
-            border: 1px solid #d1d5db;
-            border-radius: 0.5rem;
-            font-size: 1rem;
-        }
-        #send-btn {
-            padding: 0.75rem 1.5rem;
-            background-color: #2563eb;
-            color: white;
-            border: none;
-            border-radius: 0.5rem;
-            cursor: pointer;
-            font-size: 1rem;
-        }
-        #send-btn:hover {
-            background-color: #1d4ed8;
         }
         #send-btn:disabled {
             background-color: #9ca3af;
@@ -97,7 +85,9 @@
         }
     </style>
 </head>
-<body>
+<body class="min-h-screen flex flex-col">
+    <th:block th:insert="~{layout :: navigation}"/>
+
     <main class="flex-grow">
         <!-- Interview Layout -->
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -124,8 +114,11 @@
 
                 <!-- Chat Input -->
                 <div id="chat-input-container">
-                    <input type="text" id="chat-input" placeholder="Type your message..." autocomplete="off">
-                    <button id="send-btn" th:text="#{chat.send}">Send</button>
+                    <label for="chat-input" class="sr-only" th:text="#{chat.input.label}">Type your message...</label>
+                    <input type="text" id="chat-input" class="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                           th:placeholder="#{chat.input.label}" autocomplete="off">
+                    <button type="button" id="send-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                            th:text="#{chat.send}">Send</button>
                 </div>
             </div>
 
@@ -179,6 +172,8 @@
             </div>
         </div>
     </main>
+
+    <th:block th:insert="~{layout :: footer}"/>
 
     <!-- Chat over SSE; filter tool calls are applied by POST /interview/filters -->
     <script>

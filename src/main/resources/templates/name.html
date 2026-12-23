@@ -103,45 +103,7 @@
     </style>
 </head>
 <body class="min-h-screen flex flex-col">
-    <!-- Navigation -->
-    <nav class="bg-white shadow-sm">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex justify-between h-16">
-                <div class="flex">
-                    <div class="flex-shrink-0 flex items-center">
-                        <a href="/" class="font-bold text-xl text-blue-600">
-                            <i class="fa-solid fa-child-reaching mr-2"></i>BaibyName
-                        </a>
-                    </div>
-                    <div class="hidden sm:ml-6 sm:flex sm:space-x-8">
-                        <a th:href="@{/browse}" class="nav-link" th:text="#{nav.browse}">Browse</a>
-                        <a th:href="@{/interview}" class="nav-link" th:text="#{nav.interview}">Interview</a>
-                        <a th:href="@{/shortlist}" class="nav-link" th:text="#{nav.shortlist}">Shortlist</a>
-                    </div>
-                </div>
-                <div class="hidden sm:ml-6 sm:flex sm:items-center">
-                    <div class="ml-3 relative">
-                        <button class="btn-secondary" th:text="#{nav.login}">
-                            <i class="fa-solid fa-user mr-2"></i>Log in
-                        </button>
-                    </div>
-                    <!-- Language Switcher -->
-                    <div class="ml-3 relative">
-                        <select id="language-switcher" class="btn-secondary cursor-pointer">
-                            <option value="en" th:selected="${#locale.language == 'en'}">English</option>
-                            <option value="sv" th:selected="${#locale.language == 'sv'}">Svenska</option>
-                        </select>
-                        <script>
-                            document.getElementById('language-switcher').addEventListener('change', function(e) {
-                                var lang = e.target.value;
-                                window.location.href = window.location.pathname + '?lang=' + lang;
-                            });
-                        </script>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </nav>
+    <th:block th:insert="~{layout :: navigation}"/>
 
     <!-- Main Content -->
     <main class="flex-grow">
@@ -286,13 +248,6 @@
         </div>
     </main>
 
-    <!-- Footer -->
-    <footer class="bg-white border-t border-gray-200">
-        <div class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
-            <p class="text-center text-sm text-gray-500" th:text="#{footer.copyright}">
-                &copy; 2026 BaibyName. Helping expecting parents choose the perfect name.
-            </p>
-        </div>
-    </footer>
+    <th:block th:insert="~{layout :: footer}"/>
 </body>
 </html>
