@@ -298,7 +298,7 @@ It needs an OpenAI-compatible LLM server, set with `LLM_ENDPOINT` (default
 - **Time:** Wiktionary allows 15-20 requests a minute, so the step sends one every 4 seconds
   and the full run takes several hours. Pages are cached in `data/wiktionary/raw`. A network
   or LLM failure stops the run; start it again and it continues where it stopped.
-  `--redo` replaces existing records.
+  `--redo` replaces existing records, except approved and rejected ones.
 - **Identification:** Wikimedia asks clients to identify themselves. Set
   `WIKIMEDIA_USER_AGENT` to add contact details; do not commit them.
 
@@ -308,61 +308,59 @@ the permanent link and licence (`source_url`, `source_licence`) for the page to 
 
 ### Reviewing and Loading Origin and Meaning Texts
 
-This is the import step ADR 0001 requires. Nothing written by the LLM reaches the database
-until a person has read it and approved it. The whole process lives in
-`pipeline.review_descriptions` and works on the draft file `data/descriptions/drafts.jsonl`
-(`--drafts` to point elsewhere). Every command is offline.
+This is the import step ADR 0001 requires: no LLM-written text reaches the database until a
+person has approved it. `pipeline.review_descriptions` works on `data/descriptions/drafts.jsonl`
+(`--drafts` to use another file) and only `load` touches the database.
 
 **1. Pick a sample and check it against an independent source.**
 
 ```bash
-python -m pipeline.review_descriptions select-sample --count 100 --seed 20250612 \
-    --output data/descriptions/sample-20250612.jsonl
+python -m pipeline.review_descriptions select-sample --count 100 --seed 1 \
+    --output data/descriptions/sample-1.json
 ```
 
-The sample is random but reproducible: the same seed and the same draft file always give the
-same names, in any order, so two people given the same seed review the same sample. Each line
-of the output holds the draft `text` next to the `sources` (title, link, and the Wiktionary
-facts the text had to be built from), the `source_url`, and two blank fields:
-
-- `verdict`: `correct`, `wrong`, or `dubious` when the text is half right. Mark a record
-  `dubious` and write `wrong` in `note` when the dubious part is in fact wrong, so it counts
-  against the draft.
-- `note`: what you checked it against, or what is wrong with it.
-
-Only records with status `draft` in English can be sampled; skipped records never can.
+Each entry has the text, the Wiktionary facts and link it was written from, and two fields to
+fill in: `verdict`, which must be `"correct"` or `"wrong"`, and an optional `note`. A text that
+is partly wrong is wrong. The same seed and drafts give the same sample. An existing file is
+never overwritten, so verdicts can't be lost by running the command again.
 
 **2. Report the error rate.**
 
 ```bash
-python -m pipeline.review_descriptions error-rate --reviewed data/descriptions/sample-20250612.jsonl
+python -m pipeline.review_descriptions error-rate --sample data/descriptions/sample-1.json
 ```
 
 ```
-Checked 100 of 100 records (0 unreviewed).
-Wrong: 3, correct: 97.
-Error rate: 3.0% (95% confidence interval 1.0% - 6.3%).
-Verdicts: correct: 97, wrong: 3
+Checked 100 of 100: 97 correct, 3 wrong.
+Error rate: 3.0% (95% confidence interval 1.0% - 8.5%).
 ```
 
-The interval is a Wilson score interval, so it is meaningful even at zero errors. Unreviewed
-records are counted but left out. Record the rate on the tracking issue and decide whether it
-is good enough before going further; if it is not, fix the drafting step first.
+Any other verdict is an error, so a typo can't make the rate look better. Record the rate on
+the tracking issue and decide whether it is good enough. If not, fix the drafting step and
+draft again before going on.
 
-**3. Decide every record.**
-
-Each drafted record must end up `approve`, `reject` or `skip`. The decision is written back to
-the draft file with the time and an optional note; drafts, rejects and skips are never loaded.
+**3. Decide.**
 
 ```bash
-python -m pipeline.review_descriptions decide Elsa Marie --note "checked against Etymologiebank" approve
+python -m pipeline.review_descriptions apply-sample --sample data/descriptions/sample-1.json
+python -m pipeline.review_descriptions approve-rest --sample data/descriptions/sample-1.json
 ```
 
-`decide` refuses names that are not drafts (already decided, or skipped) and names with no
-record, and reports both counts. A rejected record keeps its text and the note saying why, so
-the next drafting run (`--redo`) can learn from it.
+`apply-sample` approves the texts marked correct and rejects those marked wrong. `approve-rest`
+approves **every** remaining draft without anyone reading it, so run it only if the error rate
+is good enough. It refuses while a sampled text is unchecked or undecided, and notes the
+sample's result on each record it approves.
 
-**4. Load the approved records.**
+Set or change the decision for single names with `decide`:
+
+```bash
+python -m pipeline.review_descriptions decide reject Elsa Marie --note "wrong origin"
+```
+
+`decide draft Elsa` takes a decision back. That is also how to have a rejected text drafted
+again: `draft_descriptions --redo` leaves approved and rejected records alone.
+
+**4. Load the approved texts.**
 
 ```bash
 export DATABASE_URL="postgresql://user:password@localhost:5432/baibyname"
@@ -370,24 +368,18 @@ python -m pipeline.review_descriptions load
 ```
 
 ```
-Loaded 1843 new, 0 overwritten.
-Skipped 0 already in the database, 157 not approved.
-Unmatched (no row in given_name, not created): 2 - Xyz, Qwe
+Loaded 1764 new, 0 overwritten, 0 removed.
+Skipped 234 not approved, 0 already loaded.
+Unmatched, no such name in given_name: 2 - Xyz, Qwe
 ```
 
-- **Only approved records** are written, to `name_description`, with the text, the permanent
-  Wiktionary link, its licence, and the review time. Records in another language than
-  `--language` (default `en`, the only language drafted so far) are reported as unusable.
-- **Names missing from `given_name` are reported, never created.** They usually mean a name
-  was never imported from any country's statistics.
-- **Transactional:** every row commits together. If anything fails partway, the database is
-  left exactly as it was.
-- **Idempotent:** re-running loads nothing twice. Text already in `name_description` is left
-  alone, even if the draft changed, unless you pass `--overwrite`, which replaces it in place
-  and updates `reviewed_at`.
-
-The tests (`tests/test_review_descriptions.py`) run all of this against a real PostgreSQL
-started with Testcontainers, with the Flyway migrations V2, V7 and V10.
+- Everything is loaded in one transaction: if anything fails, the database is unchanged.
+- Loading again adds nothing. If the database has another version of a text, it is kept and
+  reported; `--overwrite` replaces it.
+- Names missing from `given_name` are reported, never created.
+- `reviewed_at` is the time of the decision, not of the load.
+- A text rejected after it was loaded stays on the site and is reported. `--remove-rejected`
+  deletes it.
 
 ## Real Download Row Counts
 

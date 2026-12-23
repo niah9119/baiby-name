@@ -99,6 +99,14 @@ def test_existing_records_are_replaced_only_on_request(tmp_path, client):
     assert run(tmp_path, client, ["Björn"], lambda _: newer, redo=True)["Björn"]["text"] == newer
 
 
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_a_reviewed_record_is_never_drafted_again(tmp_path, client, decision):
+    reviewed = {**run(tmp_path, client, ["Björn"], lambda _: GOOD)["Björn"], "status": decision, "review_note": "why"}
+    DraftFile(tmp_path / "drafts.jsonl").save(reviewed)
+
+    assert run(tmp_path, client, ["Björn"], lambda _: 'Björn means "bear".', redo=True)["Björn"] == reviewed
+
+
 def test_supported_text_passes_the_check():
     facts = ["[Swedish] Etymology: From Old Norse Bjǫrn (“bear”). Revived since 1816."]
 
