@@ -27,7 +27,7 @@ LLM_ENDPOINT = os.environ.get("LLM_ENDPOINT", "http://localhost:8000/v1/chat/com
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-35b-a3b")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "dummy")
 
-ATTEMPTS = 2
+ATTEMPTS = 3
 
 SYSTEM_PROMPT = """\
 You write short, factual texts about given names for parents choosing a baby name.
@@ -38,6 +38,11 @@ the list, leave it out. Never guess a meaning, date, country or person.
 - Write 1 to 4 plain sentences in English, 90 words at most. With few facts, write one.
 - Start with the name. Cover its origin and meaning first, then history, variants and
   nicknames, but only those the facts mention.
+- The meaning is what parents want to know most. If the facts give the meaning of the name,
+  of the name it comes from, or of the parts either is built from, always include it. If
+  they give none, do not mention that.
+- If the facts give more than one origin or meaning, or call one possible or uncertain, say
+  so. Never present one of several as the only one.
 - The facts under the name itself come first. Facts under other names only explain where
   the name comes from; say which name they belong to. Ignore any that contradict the
   name's own facts or describe a different word.
@@ -48,7 +53,8 @@ the list, leave it out. Never guess a meaning, date, country or person.
 - Add nothing of your own: no conclusions, associations, explanations of words, or
   strengthening words such as "long" or "always".
 - Write for parents, not linguists. Say "related to" instead of "doublet" or "cognate", and
-  leave out reconstructed word roots (marked with *), surnames and trivia.
+  leave out surnames and trivia. Never print a reconstructed root (marked with *), but do
+  give its meaning: from Germanic words meaning "loud; famous" and "battle".
 - Say nothing about how popular the name is now; that goes out of date. Past decades are fine.
 - Do not mention well-known people, Wiktionary or these instructions.
 - Reply with the text only. If the facts do not say where the name comes from, reply SKIP.
@@ -131,6 +137,13 @@ def unsupported(text: str, name: str, facts: Iterable[str]) -> list[str]:
     return problems
 
 
+def gives_meaning(text: str, meanings: Iterable[str]) -> bool:
+    """Whether the text quotes at least one of the meanings, or part of one."""
+    known = [_normalise(m) for m in meanings]
+    quoted = [_normalise(q).strip(" .,;") for q in _QUOTED.findall(text)]
+    return any(q and q in m for q in quoted for m in known)
+
+
 def draft_text(
     name: str, pages: list[NameFacts], llm: Callable[[list[dict]], str]
 ) -> tuple[Optional[str], str]:
@@ -144,24 +157,30 @@ def draft_text(
         {"role": "user", "content": f"Name: {name}\n\n{listing}"},
     ]
     allowed = [fact for page in pages for fact in [page.title, *page.facts]]
-    problems: list[str] = []
+    meanings = [meaning for page in pages for meaning in page.meanings]
+    reason = ""
     for _ in range(ATTEMPTS):
         text = llm(messages)
         if text.strip(" .").upper() == "SKIP":
             return None, "model found no origin in the facts"
         problems = unsupported(text, name, allowed)
-        if not problems:
+        if problems:
+            reason = "draft not supported by the facts: " + ", ".join(problems)
+            request = f"These are not in the facts: {', '.join(problems)}. Write the text again without them."
+        elif meanings and not gives_meaning(text, meanings):
+            reason = "draft leaves out the meaning"
+            request = (
+                "The text does not say what the name means. The facts give these meanings: "
+                + ", ".join(f'"{m}"' for m in dict.fromkeys(meanings))
+                + ". Write the text again with those that explain this name, in double quotes."
+            )
+        else:
             return text, ""
         messages = messages + [
             {"role": "assistant", "content": text},
-            {
-                "role": "user",
-                "content": "These are not in the facts: "
-                + ", ".join(problems)
-                + ". Write the text again without them.",
-            },
+            {"role": "user", "content": request},
         ]
-    return None, "draft not supported by the facts: " + ", ".join(problems)
+    return None, reason
 
 
 def build_record(
@@ -175,6 +194,7 @@ def build_record(
         "status": "skipped",
         "reason": "no given-name entry with an origin in Wiktionary",
         "text": None,
+        "has_meaning": False,
         "source_url": pages[0].url if pages else None,
         "source_licence": LICENCE if pages else None,
         "sources": [{"title": p.title, "url": p.url, "facts": p.facts} for p in pages],
@@ -183,7 +203,11 @@ def build_record(
     if pages:
         text, reason = draft_text(name, pages, llm)
         record.update(
-            status="draft" if text else "skipped", reason=reason or None, text=text, model=model
+            status="draft" if text else "skipped",
+            reason=reason or None,
+            text=text,
+            has_meaning=bool(text) and gives_meaning(text, [m for p in pages for m in p.meanings]),
+            model=model,
         )
     return record
 
@@ -248,7 +272,7 @@ def draft_all(
 
     ``redo`` also replaces existing records, except those a reviewer has decided on.
     """
-    counts = {"draft": 0, "skipped": 0, "kept": 0}
+    counts = {"draft": 0, "skipped": 0, "kept": 0, "no meaning": 0}
     for name in names:
         existing = drafts.records.get(name)
         if existing and (not redo or existing["status"] in DECISIONS):
@@ -257,6 +281,7 @@ def draft_all(
         record = build_record(name, client, llm, model)
         drafts.save(record)
         counts[record["status"]] += 1
+        counts["no meaning"] += record["status"] == "draft" and not record["has_meaning"]
         reason = f" ({record['reason']})" if record["reason"] else ""
         print(f"{name}: {record['status']}{reason}", flush=True)
     return counts
@@ -275,7 +300,8 @@ def main() -> None:
     names = args.names or select_names(canonical_csvs(args.stats_dir), args.limit, args.since)
     counts = draft_all(names, DraftFile(args.output), WiktionaryClient(), redo=args.redo)
     print(
-        f"Done: {counts['draft']} drafted, {counts['skipped']} skipped, "
+        f"Done: {counts['draft']} drafted ({counts['no meaning']} without a meaning, as Wiktionary "
+        f"gives none), {counts['skipped']} skipped, "
         f"{counts['kept']} already done. Review file: {args.output}"
     )
 

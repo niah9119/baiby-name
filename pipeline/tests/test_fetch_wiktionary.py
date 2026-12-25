@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 import requests
 
-from pipeline.fetch_wiktionary import WiktionaryClient, extract_facts, gather_facts
+from pipeline.fetch_wiktionary import WiktionaryClient, extract_facts, extract_source_facts, gather_facts
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wiktionary"
 
@@ -46,6 +46,81 @@ def test_reads_origin_meaning_and_a_permanent_link(recorded):
 
 def test_a_variant_is_followed_to_the_name_it_comes_from(recorded):
     assert [p.title for p in gather_facts("Niclas", recorded)] == ["Niclas", "Niklas", "Nicholas"]
+
+
+@pytest.mark.parametrize(
+    "name, titles, meanings",
+    [
+        # "a latinized form of Louise"
+        ("Louisa", ["Louisa", "Louise", "Louis"], ["loud; famous", "battle"]),
+        # "one of the modern spelling variants of Caitlin"
+        ("Kaitlyn", ["Kaitlyn", "Caitlin", "Catherine"], ["pure"]),
+        # "A diminutive of the male given names Zachariah, Zacharias, and Zachary."
+        ("Zach", ["Zach", "Zachariah", "Zacharias", "Zachary"], ["Yahweh has remembered"]),
+        # Sigrid only says "From Old Norse Sigríðr."; the Old Norse entry has the meaning.
+        ("Siri", ["Siri", "Sigrid", "Sigríðr"], ["victory", "beautiful"]),
+        # The Greek name in Simon's etymology means "snub-nosed", the Hebrew one does not.
+        ("Simone", ["Simone", "Simon", "שמעון"], ["snub-nosed", "to hear, listen"]),
+    ],
+)
+def test_a_name_is_followed_until_its_meaning_is_found(recorded, name, titles, meanings):
+    pages = gather_facts(name, recorded)
+
+    assert [p.title for p in pages][: len(titles)] == titles
+    assert set(meanings) <= {m for p in pages for m in p.meanings}
+
+
+def test_a_name_without_a_known_meaning_has_none(recorded):
+    pages = gather_facts("Daria", recorded)
+
+    assert [p.title for p in pages] == ["Daria", "Darius"]
+    assert [m for p in pages for m in p.meanings] == []
+
+
+def test_a_surname_sense_does_not_describe_the_given_name(recorded):
+    facts = " ".join(extract_facts(recorded.page("Zach")).facts)
+
+    assert "diminutive of the male given names" in facts and "surname" not in facts
+
+
+def test_only_the_original_languages_entry_for_a_name_is_read():
+    extract = """== Latin ==
+=== Etymology ===
+From a verb (“to run”).
+=== Noun ===
+testa
+a shell
+== Old Norse ==
+=== Etymology ===
+From testr (“brave”).
+Alternatively from another word (“hyena”).
+=== Proper noun ===
+Testa
+a female given name
+"""
+    assert extract_source_facts(page(extract), "Old Norse").meanings == ["brave"]
+    assert extract_source_facts(page(extract), "Latin").facts == []
+
+
+@pytest.mark.parametrize(
+    "etymology, source",
+    [
+        ("From Latin Dārīus.", ("Latin", "Darius")),
+        ("From Old Norse Sigríðr.", ("Old Norse", "Sigríðr")),
+        ("Ultimately from Biblical Hebrew לֵוִי (lēwî).", ("Hebrew", "לוי")),
+        ("From Arabic أَحْمَد (ʔaḥmad).", ("Arabic", "أحمد")),
+        ("From Russian Никола́й.", ("Russian", "Николай")),
+        ("From Latin olīva.", None),
+        ("From Middle High German Testa.", None),
+    ],
+)
+def test_the_original_name_is_looked_up_under_its_page_title(etymology, source):
+    extract = f"== English ==\n=== Etymology ===\n{etymology}\n=== Proper noun ===\nTesta\nA given name."
+
+    facts = extract_facts(page(extract))
+
+    assert facts.sources == ([source] if source else [])
+    assert facts.references == []
 
 
 def test_a_page_that_only_describes_a_surname_is_not_used(recorded):
