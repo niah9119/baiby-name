@@ -65,7 +65,7 @@ A rule evaluated on demand against per-country, per-year name statistics. Never 
 _Avoid_: Popularity category, popularity tag
 
 **Common Lately**:
-A Given Name ranked in the top 100 in any of the last 5 years (the current year included), in every selected country. With no country selected: in at least one country.
+A Given Name ranked in the top 100 in any of the last 5 years a country has data for, in every selected country. The years are counted back from each country's own latest year, not from today: Sweden's statistics end in 2022, so there it is 2018–2022. With no country selected: in at least one country.
 
 **Uncommon Lately**:
 A Given Name Known In every selected country that is not Common Lately there. With no country selected: a name with recorded births somewhere that is top 100 nowhere. Common Lately and Uncommon Lately never overlap, and together they are every name Known In the selection.

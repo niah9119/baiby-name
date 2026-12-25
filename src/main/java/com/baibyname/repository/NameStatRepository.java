@@ -32,14 +32,22 @@ public interface NameStatRepository extends JpaRepository<NameStat, Long> {
         @Param("givenName") GivenName givenName,
         @Param("country") com.baibyname.domain.Country country);
 
+    /**
+     * The latest year each country has statistics for; {@code year} is null for a country
+     * without any. One index lookup per country: grouping name_stat would read all of it.
+     */
     @Query("""
-        SELECT ns FROM NameStat ns
-        JOIN ns.country c
-        WHERE c.code = :countryCode
-        AND ns.year >= :year
-        AND ns.rank <= 100
+        SELECT c.id AS countryId,
+               (SELECT MAX(ns.year) FROM NameStat ns WHERE ns.country.id = c.id) AS year
+        FROM Country c
         """)
-    List<NameStat> findCommonLately(@Param("countryCode") String countryCode, @Param("year") int year);
+    List<LatestYear> findLatestYears();
+
+    interface LatestYear {
+        Long getCountryId();
+
+        Integer getYear();
+    }
 
     /**
      * Check if a name is Common Lately in a specific country (rank <= 100 in any of last N years).

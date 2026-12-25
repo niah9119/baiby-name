@@ -18,7 +18,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.time.OffsetDateTime;
-import java.time.Year;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -145,13 +144,20 @@ public class GivenNameService {
                                         NameFilter.Popularity popularity,
                                         Pageable pageable) {
         NameFilter filter = new NameFilter(countryIds(countries), sexes, BrowseService.SHARE_THRESHOLD,
-                subcategories, popularity, popularSinceYear());
+                subcategories, popularity,
+                popularity == NameFilter.Popularity.ANY ? Map.of() : latelySince());
         return givenNameRepository.findByFilter(filter, pageable);
     }
 
-    /** First year of the "lately" window: the last 5 years, including the current one. */
-    static int popularSinceYear() {
-        return Year.now().getValue() - 4;
+    /**
+     * First year of the "lately" window per country id: the last 5 years that country has
+     * data for. Counting back from today instead empties a country whose statistics have
+     * ended or are published late (#184).
+     */
+    private Map<Long, Integer> latelySince() {
+        return nameStatRepository.findLatestYears().stream()
+                .filter(latest -> latest.getYear() != null)
+                .collect(Collectors.toMap(latest -> latest.getCountryId(), latest -> latest.getYear() - 4));
     }
 
     private static List<Long> countryIds(List<Country> countries) {
@@ -163,12 +169,11 @@ public class GivenNameService {
      *
      * @param givenName the name to check
      * @param country   the country to check against
-     * @param currentYear the reference year for "last 5 years" calculation
-     * @return true if the name is in top 100 in any of the last 5 years
+     * @return true if the name is in top 100 in any of the last 5 years the country has data for
      */
-    public boolean isCommonLately(GivenName givenName, Country country, int currentYear) {
-        int minYear = currentYear - 4;  // last 5 years including current year
-        return nameStatRepository.isCommonLately(givenName, country, minYear);
+    public boolean isCommonLately(GivenName givenName, Country country) {
+        Integer since = latelySince().get(country.getId());
+        return since != null && nameStatRepository.isCommonLately(givenName, country, since);
     }
 
     /**
