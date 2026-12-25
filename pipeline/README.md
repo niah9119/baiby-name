@@ -320,7 +320,8 @@ It needs an OpenAI-compatible LLM server, set with `LLM_ENDPOINT` (default
 - **The meaning** must be in the text if the facts give one. If Wiktionary gives none, the text
   is drafted without it and the record has `has_meaning: false`. The run reports how many.
 - **Drafts** are rejected if they contain a name, number or quoted meaning that is not in the
-  facts. That does not catch a false sentence made of true words, so review is still needed.
+  facts, or a comment by the model ("The facts give no meaning"). That does not catch a false
+  sentence made of true words, so review is still needed.
 - **Names without a stated origin are skipped** with a reason, and the LLM is not called.
 - **Time:** Wiktionary allows 15-20 requests a minute, so the step sends one every 4 seconds
   and the full run takes several hours. Pages are cached in `data/wiktionary/raw`. A network
