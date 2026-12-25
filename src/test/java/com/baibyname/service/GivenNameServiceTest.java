@@ -184,7 +184,7 @@ class GivenNameServiceTest {
 
     @Test
     void popularityWithSexFilterGivesFullPagesAndATotalThatMatchesThem() {
-        int recent = GivenNameService.popularSinceYear();
+        int recent = 2023;
         String prefix = "Pop" + System.nanoTime();
         Set<String> commonBoys = new java.util.TreeSet<>();
         for (int i = 0; i < 25; i++) {
@@ -220,7 +220,7 @@ class GivenNameServiceTest {
 
     @Test
     void popularityWithCategoryFindsNamesBeyondTheFirstPage() {
-        int recent = GivenNameService.popularSinceYear();
+        int recent = 2023;
         String prefix = "PopRoyal" + System.nanoTime();
         GivenName royalName = null;
         for (int i = 0; i < 12; i++) {
@@ -244,7 +244,7 @@ class GivenNameServiceTest {
 
     @Test
     void commonAndUncommonLatelySplitTheKnownNamesWithoutOverlap() {
-        int recent = GivenNameService.popularSinceYear();
+        int recent = 2023;
         String prefix = "Split" + System.nanoTime();
         var commonInBoth = nameWithStat(prefix + "A", country1, "Boy", recent, 5);
         addNameStat(commonInBoth, country2, "Boy", recent + 1, 100, 50);
@@ -270,6 +270,35 @@ class GivenNameServiceTest {
                 .containsExactly(commonInBoth.getName(), commonInOne.getName(), onlyInCountry1.getName());
         assertThat(namesWith(List.of(), com.baibyname.repository.NameFilter.Popularity.UNCOMMON_LATELY))
                 .containsExactly(commonNowhere.getName());
+    }
+
+    /** #184: the years are counted back from each country's latest year, not from today. */
+    @Test
+    void latelyIsCountedFromEachCountrysOwnLatestYear() {
+        String prefix = "Window" + System.nanoTime();
+        // Statistics that ended long ago in country1 (last year 2010) and later in country2 (2020).
+        var firstYears = nameWithStat(prefix + "A", country1, "Boy", 2006, 100);
+        addNameStat(firstYears, country2, "Boy", 2016, 100, 100);
+        var tooOldInCountry1 = nameWithStat(prefix + "B", country1, "Boy", 2005, 1);
+        addNameStat(tooOldInCountry1, country1, "Boy", 2010, 100, 101);
+        addNameStat(tooOldInCountry1, country2, "Boy", 2020, 100, 1);
+        var tooOldInCountry2 = nameWithStat(prefix + "C", country1, "Boy", 2010, 1);
+        addNameStat(tooOldInCountry2, country2, "Boy", 2015, 100, 1);
+
+        var common = com.baibyname.repository.NameFilter.Popularity.COMMON_LATELY;
+        var uncommon = com.baibyname.repository.NameFilter.Popularity.UNCOMMON_LATELY;
+        String a = firstYears.getName(), b = tooOldInCountry1.getName(), c = tooOldInCountry2.getName();
+        assertThat(namesWith(List.of(country1), common)).containsExactly(a, c);
+        assertThat(namesWith(List.of(country1), uncommon)).containsExactly(b);
+        assertThat(namesWith(List.of(country2), common)).containsExactly(a, b);
+        assertThat(namesWith(List.of(country1, country2), common)).containsExactly(a);
+        assertThat(namesWith(List.of(country1, country2), uncommon)).containsExactly(b, c);
+        assertThat(namesWith(List.of(), common)).containsExactly(a, b, c);
+
+        // The per-name check agrees with the filter.
+        assertThat(givenNameService.isCommonLately(firstYears, country1)).isTrue();
+        assertThat(givenNameService.isCommonLately(tooOldInCountry1, country1)).isFalse();
+        assertThat(givenNameService.isCommonLately(tooOldInCountry2, country2)).isFalse();
     }
 
     private List<String> namesWith(List<Country> countries, com.baibyname.repository.NameFilter.Popularity popularity) {
@@ -300,7 +329,7 @@ class GivenNameServiceTest {
         addNameStat(name, country1, "Boy", 2023, 100, 50);
 
         // Act
-        boolean result = givenNameService.isCommonLately(name, country1, 2023);
+        boolean result = givenNameService.isCommonLately(name, country1);
 
         // Assert
         assertThat(result).isTrue();
@@ -317,7 +346,7 @@ class GivenNameServiceTest {
         addNameStat(name, country1, "Boy", 2023, 50, 150);
 
         // Act
-        boolean result = givenNameService.isCommonLately(name, country1, 2023);
+        boolean result = givenNameService.isCommonLately(name, country1);
 
         // Assert
         assertThat(result).isFalse();

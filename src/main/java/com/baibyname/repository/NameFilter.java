@@ -3,6 +3,7 @@ package com.baibyname.repository;
 import com.baibyname.domain.FamousBearer;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -14,7 +15,8 @@ import java.util.Set;
  * @param shareThreshold   percentage of a name's births the selected sexes must reach
  * @param subcategories    famous-bearer subcategories; empty means no category filter
  * @param popularity       Common Lately, Uncommon Lately, or no popularity filter
- * @param popularSinceYear first year of the "lately" window (inclusive)
+ * @param latelySince      first year of the "lately" window (inclusive) per country id;
+ *                         a country without statistics is left out
  */
 public record NameFilter(
         List<Long> countryIds,
@@ -22,7 +24,7 @@ public record NameFilter(
         double shareThreshold,
         Set<FamousBearer.Subcategory> subcategories,
         Popularity popularity,
-        int popularSinceYear) {
+        Map<Long, Integer> latelySince) {
 
     /** The rank a name must reach in a year to count as common that year. */
     public static final int COMMON_RANK = 100;
@@ -33,6 +35,7 @@ public record NameFilter(
         countryIds = List.copyOf(countryIds);
         sexes = Set.copyOf(sexes);
         subcategories = Set.copyOf(subcategories);
+        latelySince = Map.copyOf(latelySince);
         if (popularity == null) {
             popularity = Popularity.ANY;
         }

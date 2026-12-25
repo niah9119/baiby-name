@@ -31,8 +31,8 @@ import java.util.Map;
  *       (with no country: births recorded anywhere).</li>
  *   <li><b>Category</b> — a famous bearer in one of the subcategories.</li>
  *   <li><b>Common Lately</b> — ranked in the top {@value NameFilter#COMMON_RANK} in some
- *       year of the window, in every selected country; with no country, in at least one
- *       country. <b>Uncommon Lately</b> is Known In and not Common Lately, so the two
+ *       year of the country's own window, in every selected country; with no country, in
+ *       at least one country. <b>Uncommon Lately</b> is Known In and not Common Lately, so the two
  *       split the known names with no overlap.</li>
  * </ul>
  */
@@ -66,9 +66,8 @@ class GivenNameFilterRepositoryImpl implements GivenNameFilterRepository {
     private static final String COMMON_IN_ALL = """
         gn.id %s (
             SELECT ns.givenName.id FROM NameStat ns
-            WHERE ns.country.id IN :countryIds
-            AND ns.year >= :sinceYear
-            AND ns.rank <= :commonRank
+            WHERE ns.rank <= :commonRank
+            AND (%s)
             GROUP BY ns.givenName.id
             HAVING COUNT(DISTINCT ns.country.id) = :countryCount
         )""";
@@ -76,8 +75,8 @@ class GivenNameFilterRepositoryImpl implements GivenNameFilterRepository {
     private static final String COMMON_ANYWHERE = """
         gn.id %s (
             SELECT ns.givenName.id FROM NameStat ns
-            WHERE ns.year >= :sinceYear
-            AND ns.rank <= :commonRank
+            WHERE ns.rank <= :commonRank
+            AND (%s)
         )""";
 
     @PersistenceContext
@@ -139,11 +138,24 @@ class GivenNameFilterRepositoryImpl implements GivenNameFilterRepository {
 
         if (filter.popularity() != NameFilter.Popularity.ANY) {
             String common = byCountry ? COMMON_IN_ALL : COMMON_ANYWHERE;
-            conditions.add(common.formatted(uncommon ? "NOT IN" : "IN"));
-            params.put("sinceYear", filter.popularSinceYear());
+            conditions.add(common.formatted(uncommon ? "NOT IN" : "IN", latelyIn(filter, params)));
             params.put("commonRank", NameFilter.COMMON_RANK);
         }
 
         return conditions.isEmpty() ? "" : " WHERE " + String.join("\n AND ", conditions);
+    }
+
+    /** Each country with its own first year: one (country, year) index range per country. */
+    private static String latelyIn(NameFilter filter, Map<String, Object> params) {
+        List<String> windows = new ArrayList<>();
+        filter.latelySince().forEach((countryId, since) -> {
+            if (filter.countryIds().isEmpty() || filter.countryIds().contains(countryId)) {
+                int i = windows.size();
+                windows.add("ns.country.id = :lately%dCountry AND ns.year >= :lately%dSince".formatted(i, i));
+                params.put("lately" + i + "Country", countryId);
+                params.put("lately" + i + "Since", since);
+            }
+        });
+        return windows.isEmpty() ? "1 = 0" : String.join(" OR ", windows);
     }
 }
