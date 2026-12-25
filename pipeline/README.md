@@ -314,7 +314,8 @@ It needs an OpenAI-compatible LLM server, set with `LLM_ENDPOINT` (default
   so the USA does not crowd out Denmark.
 - **Facts** come only from entries English Wiktionary labels as given names, in the languages
   of the five countries. "Variant of Niklas" is followed to Niklas. If that gives no meaning,
-  the entry in the original language is read too: Siri, Sigrid, then Old Norse Sigríðr.
+  the other links are followed until one does: to the original language (Siri, Sigrid, then Old
+  Norse Sigríðr) and to names of the same origin (Fredrik, "cognate with English Frederick").
   Wikidata is not used: its given-name items hold links between names but no etymology.
 - **The meaning** must be in the text if the facts give one. If Wiktionary gives none, the text
   is drafted without it and the record has `has_meaning: false`. The run reports how many.

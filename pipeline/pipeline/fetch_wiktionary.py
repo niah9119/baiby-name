@@ -7,8 +7,9 @@ One page holds every word with that spelling in every language. Only senses that
 Wiktionary itself labels "given name" are used; surnames, places and ordinary words with
 the same spelling are ignored.
 
-Entries in our five languages often stop at "From Old Norse Sigríðr". The meaning is then in
-the Old Norse entry, so that is read as well.
+Entries in our five languages often stop at "From Old Norse Sigríðr" or "Contraction of
+Elisabeth". The meaning is then in the entry of that name, sometimes a few links away, so the
+links are followed until one gives it.
 """
 
 import json
@@ -55,18 +56,30 @@ _SURNAME = re.compile(r"^(?:\([^)]*\)\s*)?(?:an?\s+)?(?:[\w-]+\s+){0,2}surname\b
 _PLACEHOLDER = re.compile(r"\(This etymology is missing or incomplete\.[^)]*\)")
 # A sentence the editors themselves doubt: "... . (Can this(+) etymology be sourced?)".
 _DOUBTED = re.compile(r"[^.]*\.?\s*\(\s*Can (?:this|we)\b[^?]*\?\s*\)")
+# "By folk etymology seen as a masculine form of Maria." is about a name it does not come from.
+_FOLK_ETYMOLOGY = re.compile(r"\bfolk[ -]etymolog[^.]*", re.IGNORECASE)
 _KEPT_HEADINGS = {"Usage notes", "Related terms", "Alternative forms"}
 _NAME = r"(?!Proto-)[A-ZÅÄÖÆØÉ][\w'’-]+"
+# "Zachariah, Zacharias, and Zachary"
+_NAMES = (
+    rf"{_NAME}(?:(?:,\s+(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+){_NAME})*"
+    # "from Old Norse", "form of Mary Ann": the word belongs to a longer expression.
+    r"(?![\w'’-]|\s+[^\W\d_a-z])"
+)
 # "variant of Niklas", "equivalent to English Nicholas", "From German Niklas.",
 # "a diminutive of the male given names Zachariah, Zacharias, and Zachary"
 _REFERENCE = re.compile(
-    r"(?:(?:variants?|forms?|spellings?|diminutives?|feminine|masculine|equivalent|clipping)"
-    r"\s+(?:of|to)|\b[Ff]rom|\b[Bb]orrowed from)\s+"
+    r"(?:(?i:variants?|forms?|spellings?|diminutives?|feminine|masculine|equivalent|clipping"
+    r"|contraction|version|abbreviation)\s+(?:of|to)|\b(?:[Ss]hort|[Nn]ickname) for|\b[Ff]rom|\b[Bb]orrowed from)\s+"
     r"(?:the\s+)?(?:(?:male|female)\s+)?(?:(?:given\s+)?names?\s+)?"
-    r"(?:(?:English|Swedish|Danish|Norwegian|German|French|Dutch)\s+)?"
-    rf"({_NAME}(?:(?:,\s+(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+){_NAME})*)"
-    # "from Old Norse", "form of Mary Ann": the word belongs to a longer expression.
-    r"(?![\w'’-]|\s+[^\W\d_a-z])"
+    r"(?:(?:English|Swedish|Danish|Norwegian|(?:(?:Old|Middle)\s+High\s+)?German|French|Dutch)\s+)?"
+    rf"({_NAMES})"
+)
+# "cognate with English Laurence", "Doublet of Robert": not where the name comes from, but
+# the same name in origin, so it has the same meaning.
+_COGNATE = re.compile(
+    r"(?:\b[Cc]ognate\s+(?:with|to|of)|(?<!Piecewise )\b[Dd]oublet\s+of)\s+"
+    rf"(?:the\s+)?(?:(?:English|Swedish|Danish|Norwegian)\s+)?({_NAMES})"
 )
 # "from Irish," names a language, but Irish, Danish and English also have given-name pages.
 _NOT_REFERENCES = set(
@@ -94,10 +107,10 @@ _SOURCE_LANGUAGES = {
 } | {
     language: language
     for language in (
-        "Ancient Greek", "Arabic", "Aramaic", "Dutch", "French", "German", "Hebrew", "Irish",
-        "Italian", "Latin", "Middle Low German", "Old English", "Old French", "Old High German",
-        "Old Irish", "Old Norse", "Old Persian", "Old Swedish", "Persian", "Russian", "Sanskrit",
-        "Scottish Gaelic", "Spanish", "Welsh",
+        "Ancient Greek", "Arabic", "Aramaic", "Dutch", "Finnish", "French", "German", "Hebrew",
+        "Icelandic", "Irish", "Italian", "Latin", "Middle Low German", "Old English", "Old French", "Old High German",
+        "Old Irish", "Old Norse", "Old Persian", "Old Swedish", "Persian", "Polish", "Portuguese",
+        "Russian", "Sanskrit", "Scottish Gaelic", "Spanish", "Turkish", "Welsh",
     )
 }  # fmt: skip
 _SOURCE_NAME = re.compile(
@@ -106,11 +119,18 @@ _SOURCE_NAME = re.compile(
     + "|".join(sorted(_SOURCE_LANGUAGES, key=len, reverse=True))
     + r")\s+([^\s,.;:()\[\]“”*]+)"
 )
-_SOURCE_DEFINITION = re.compile(r"\b(?:given name|nomen|praenomen|cognomen|gens)\b", re.IGNORECASE)
+# "given name from Welsh": the Welsh entry with the same spelling.
+_FROM_LANGUAGE = re.compile(
+    r"\bgiven name(?:s)? from (" + "|".join(sorted(_SOURCE_LANGUAGES, key=len, reverse=True)) + r")\b"
+)
+_SOURCE_DEFINITION = re.compile(
+    r"\b(?:given name|nomen|praenomen|cognomen|gens|biblical|mythology)\b", re.IGNORECASE
+)
 # (“victory”), "entire", 'grace, beloved'; but not the apostrophes in "saints' name, its ...'s".
 _MEANING = re.compile(r"""“([^”]+)”|"([^"]+)"|(?<!\w)[‘']([^‘’'“”"]{2,60})[’'](?!\w)""")
-# What else Wiktionary puts in those quotes: “female given name”, “Iscah in Genesis 11:29”.
-_NOT_MEANING = re.compile(r"\b(?:given name|surname|family name|personal name|suffix)\b|\d", re.IGNORECASE)
+# What else Wiktionary puts in those quotes: “female given name”, “Iscah in Genesis 11:29”, or
+# only another name, as in “Moses”.
+_NOT_MEANING = re.compile(r"\b(?:given name|surname|family name|personal name|suffix)\b|\d|^(?-i:[A-Z])[\w-]+$", re.IGNORECASE)
 
 
 @dataclass
@@ -124,6 +144,8 @@ class NameFacts:
     references: list[str] = field(default_factory=list)
     # (language, page title) of the names in other languages it is said to come from.
     sources: list[tuple[str, str]] = field(default_factory=list)
+    # Names it is only said to be related to ("cognate with English Laurence").
+    cognates: list[str] = field(default_factory=list)
 
     @property
     def meanings(self) -> list[str]:
@@ -267,6 +289,16 @@ def _source_names(etymology: str) -> list[tuple[str, str]]:
     return found
 
 
+def _add_links(result: NameFacts, line: str) -> None:
+    """Note the other names that a definition or etymology points to."""
+    line = _FOLK_ETYMOLOGY.sub("", line)
+    for pattern, titles in ((_REFERENCE, result.references), (_COGNATE, result.cognates)):
+        for title in re.findall(_NAME, " ".join(pattern.findall(line))):
+            if title not in {result.title, *titles, *_NOT_REFERENCES}:
+                titles.append(title)
+    result.sources += [s for s in _source_names(line) if s not in result.sources]
+
+
 def extract_source_facts(page: dict, language: str) -> NameFacts:
     """What the entry for a name in its original language says about its origin.
 
@@ -274,18 +306,26 @@ def extract_source_facts(page: dict, language: str) -> NameFacts:
     """
     result = NameFacts(title=page["title"], url=_permanent_link(page))
     for entry_language, sections in _entries(page["extract"]):
-        if entry_language != language or not any(
-            _SOURCE_DEFINITION.search(line) and not _SURNAME.match(line)
+        definitions = [
+            line
             for _, heading, lines in sections
             if heading in ("Proper noun", "Name", "Noun")
             for line in lines
-        ):
+            if _SOURCE_DEFINITION.search(line) and not _SURNAME.match(line)
+        ]
+        if entry_language != language or not definitions:
             continue
+        # "a female given name, equivalent to English Helen" says where to look next.
+        for line in definitions:
+            if _is_given_name(line) and _REFERENCE.search(line):
+                result.facts.append(f"[{language}] Definition: {line}")
+                _add_links(result, line)
         for _, heading, lines in sections:
             if heading == "Etymology" and lines:
                 line = _DOUBTED.sub("", _PLACEHOLDER.sub("", lines[0])).strip()
                 if line:
                     result.facts.append(f"[{language}] Etymology: {line}")
+                    _add_links(result, line)
     return result
 
 
@@ -330,10 +370,14 @@ def extract_facts(page: dict) -> NameFacts:
         result.facts += [f"[{language}] {line}" for line in extras]
 
         for line in definitions + etymology:
-            for reference in re.findall(_NAME, " ".join(_REFERENCE.findall(line))):
-                if reference not in {title, *result.references, *_NOT_REFERENCES}:
-                    result.references.append(reference)
-            result.sources += [s for s in _source_names(line) if s not in result.sources]
+            _add_links(result, line)
+        for line in definitions:
+            # "from Irish, anglicized form of Ciarán": the name or the one it is a form of.
+            for language in _FROM_LANGUAGE.findall(line):
+                for word in [*re.findall(_NAME, " ".join(_REFERENCE.findall(line))), title]:
+                    source = (_SOURCE_LANGUAGES[language], word)
+                    if word not in _NOT_REFERENCES and source not in result.sources:
+                        result.sources.append(source)
         if etymology or any(
             _GIVEN_NAME.search(line) and _ORIGIN.search(line) for line in definitions
         ):
@@ -346,7 +390,7 @@ def gather_facts(name: str, client: WiktionaryClient, max_pages: int = 4) -> lis
     """Facts for a name, followed by those of the names it is said to derive from.
 
     "Niclas" only says it is a variant of Niklas, so the origin is a link or two away.
-    If none of them gives a meaning, the entry in the original language is read too.
+    If none of them gives a meaning, their other links are followed until one does.
     Returns an empty list unless the name itself has a given-name entry stating an origin.
     """
     page = client.page(name)
@@ -374,18 +418,41 @@ def gather_facts(name: str, client: WiktionaryClient, max_pages: int = 4) -> lis
     return found + _look_up_meaning(found, client)
 
 
-def _look_up_meaning(found: list[NameFacts], client: WiktionaryClient, max_lookups: int = 3) -> list[NameFacts]:
-    """The original name's entry, if it gives a meaning that the facts found so far lack."""
-    sources = list(dict.fromkeys(source for facts in found for source in reversed(facts.sources)))
-    if any(facts.meanings for facts in found):
-        # A biblical name can carry the meaning of a Greek name it was mixed up with (Simon),
-        # so its Hebrew entry is read even then.
-        sources = [source for source in sources if source[0] == "Hebrew"]
-    for language, title in sources[:max_lookups]:
+def _look_up_meaning(found: list[NameFacts], client: WiktionaryClient, max_lookups: int = 10) -> list[NameFacts]:
+    """The pages that lead to a meaning that the facts found so far lack, if there is one.
+
+    Breadth first, so the nearest name with a meaning wins. Only the pages on the way to it
+    are returned: the text has to explain the link, and must not pick up dead ends.
+    """
+    # A biblical name can carry the meaning of a Greek name it was mixed up with (Simon),
+    # so its Hebrew entry is read even when there is a meaning already.
+    only_hebrew = any(facts.meanings for facts in found)
+    seen = {(None, facts.title) for facts in found}
+    queue = [(link, []) for facts in found for link in _links(facts)]
+    # Where the names come from first; those they are only related to last.
+    queue.sort(key=lambda item: item[0][1] in {title for facts in found for title in facts.cognates})
+    while queue and max_lookups:
+        link, path = queue.pop(0)
+        language, title = link
+        if link in seen or (only_hebrew and language != "Hebrew"):
+            continue
+        seen.add(link)
+        max_lookups -= 1
         page = client.page(title)
         if page is None:
             continue
-        original = extract_source_facts(page, language)
-        if original.meanings:
-            return [original]
+        facts = extract_source_facts(page, language) if language else extract_facts(page)
+        if facts.meanings:
+            return [*path, facts]
+        if facts.facts:
+            queue += [(next_link, [*path, facts]) for next_link in _links(facts)]
     return []
+
+
+def _links(facts: NameFacts) -> list[tuple[Optional[str], str]]:
+    """(language, page title) of the names to try next; None is one of our own languages."""
+    return [
+        *reversed(facts.sources),
+        *((None, title) for title in facts.references),
+        *((None, title) for title in facts.cognates),
+    ]
