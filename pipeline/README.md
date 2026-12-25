@@ -276,6 +276,26 @@ Load the canonical CSV into the database (idempotent - safe to re-run):
 python -m pipeline.load
 ```
 
+### Generating Famous Bearers
+
+```bash
+python -m pipeline.generate_famous_bearers pipeline/data/famous_bearers/famous_bearers.csv --royalty-only
+```
+
+This reads Wikidata and rewrites the CSV; it never touches the database. `--royalty-only`
+replaces the ROYALTY rows and keeps the others as they are. Leave it out to regenerate
+everything. It needs the canonical statistics CSVs in `data/output/`, because bearers are
+linked only to names in the Name Universe.
+
+Royals are selected by position or title (P39/P97), royal house (P53) or, for monarchs outside
+the launch countries, occupation (P106). The list, with the notability bar of each entry, is
+`ROYAL_EVIDENCE` in the module. A royal's country is the realm in their name when it says one
+("Christian I of Denmark"), otherwise the realm of the entry that found them; England and
+Scotland count as GB.
+
+The run also writes `famous_bearers.royalty-diff.txt` next to the CSV (not committed): who was
+added, removed or changed, and why each new bearer is there. Review it before loading.
+
 ### Loading Famous Bearers
 
 The famous bearers CSV can be loaded separately using the same `pipeline.load` module.

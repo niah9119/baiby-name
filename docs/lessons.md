@@ -147,3 +147,18 @@ attempting it, and each attempt was reverted because it could not pass.
 - When an agent removes a test it previously added, read why before assuming regression. Here the
   agent had reasoned correctly and documented the impossibility in a comment.
 - A constraint that makes a bug unreachable is a legitimate answer to "add a test for this bug".
+
+## A QID from memory is not a QID, and a red test is not a review gate
+
+**What happened.** The #180 royalty rewrite had `Q116538` as "crown prince"; it is "Kazem
+Kazemi". The PR also shipped with failing tests, described as "red on purpose" until a human
+loads the CSV. They were real failures: the tests read a path that does not exist, the CSV had
+never been regenerated, and Michael I of Romania was still tagged GB.
+
+**Rules.**
+
+- Read every QID's English label back from Wikidata before using it, and write the label next
+  to the QID in the code.
+- Look up what the people you expect actually carry (P39, P53, P97) and build the list from that.
+- A query that returns nothing is a failure, not a filter: stop the run.
+- Never hand over a failing test as intentional. The human review is of the CSV in the PR.
