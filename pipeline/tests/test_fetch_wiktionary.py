@@ -59,6 +59,12 @@ def test_a_variant_is_followed_to_the_name_it_comes_from(recorded):
         ("Zach", ["Zach", "Zachariah", "Zacharias", "Zachary"], ["Yahweh has remembered"]),
         # Sigrid only says "From Old Norse Sigríðr."; the Old Norse entry has the meaning.
         ("Siri", ["Siri", "Sigrid", "Sigríðr"], ["victory", "beautiful"]),
+        # "Of Germanic origin, cognate with the English Frederick."
+        ("Fredrik", ["Fredrik", "Frederick"], ["peace king, peaceful ruler"]),
+        # "From French Margot": the French entry says "Diminutive of Marguerite".
+        ("Margot", ["Margot", "Margot", "Marguerite"], ["pearl"]),
+        # "from Irish, anglicized spelling of Cian": the Irish entry has the meaning.
+        ("Kian", ["Kian", "Cian"], ["long, distant, lasting"]),
         # The Greek name in Simon's etymology means "snub-nosed", the Hebrew one does not.
         ("Simone", ["Simone", "Simon", "שמעון"], ["snub-nosed", "to hear, listen"]),
     ],
@@ -79,12 +85,65 @@ def test_a_name_is_followed_until_its_meaning_is_found(recorded, name, titles, m
         ("An early saints' name, one of the Normans' favourites.", []),
         ("From English Jane (“female given name”).", []),
         ("From Hebrew (yiská, “Iscah in Genesis 11:29”).", []),
+        ("From Hebrew (mōšé, “Moses”).", []),
     ],
 )
 def test_meanings_are_recognised_in_any_quotes(etymology, meanings):
     extract = f"== English ==\n=== Etymology ===\n{etymology}\n=== Proper noun ===\nTesta\nA given name."
 
     assert extract_facts(page(extract)).meanings == meanings
+
+
+class Pages:
+    """A client that knows only the given pages, by title, and notes which were read."""
+
+    def __init__(self, **extracts):
+        self.extracts = extracts
+        self.read = []
+
+    def page(self, title):
+        self.read.append(title)
+        return page(self.extracts[title], title) if title in self.extracts else None
+
+
+def entry(etymology, language="English"):
+    return f"== {language} ==\n=== Etymology ===\n{etymology}\n=== Proper noun ===\nA given name.\n"
+
+
+@pytest.mark.parametrize(
+    "etymology, meanings",
+    [
+        ("Contraction of Vera.", ["true"]),
+        ("Short for Vera.", ["true"]),
+        ("Nickname for Vera.", ["true"]),
+        ("Doublet of Vera.", ["true"]),
+        ("From Latin. By folk etymology seen as a form of Vera.", []),
+    ],
+)
+def test_other_names_with_the_same_origin_are_followed(etymology, meanings):
+    client = Pages(Testa=entry(etymology), Vera=entry("From a word (“true”)."))
+
+    assert [m for p in gather_facts("Testa", client) for m in p.meanings] == meanings
+
+
+def test_dead_ends_are_left_out_of_the_facts():
+    client = Pages(
+        Testa=entry("From Latin Prima. Cognate with Vera."),
+        Prima=entry("Of unknown origin.", "Latin"),
+        Vera=entry("From a word (“true”)."),
+    )
+
+    assert [p.title for p in gather_facts("Testa", client)] == ["Testa", "Vera"]
+
+
+def test_the_search_for_a_meaning_ends():
+    names = [f"Testa{chr(97 + i)}" for i in range(26)]
+    chain = {a: entry(f"Doublet of {b}.") for a, b in zip(names, names[1:])}
+    chain[names[-1]] = entry(f"Doublet of {names[0]}.")
+    client = Pages(**chain)
+
+    assert [p.title for p in gather_facts(names[0], client)] == names[:1]
+    assert len(client.read) < 15
 
 
 def test_a_name_without_a_known_meaning_has_none(recorded):
