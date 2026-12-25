@@ -70,6 +70,23 @@ def test_a_name_is_followed_until_its_meaning_is_found(recorded, name, titles, m
     assert set(meanings) <= {m for p in pages for m in p.meanings}
 
 
+@pytest.mark.parametrize(
+    "etymology, meanings",
+    [
+        ("From Latin gloria (“glory”).", ["glory"]),
+        ('A Frankish prototheme Ermin- "entire".', ["entire"]),
+        ("From Slavic mil 'grace, beloved'.", ["grace, beloved"]),
+        ("An early saints' name, one of the Normans' favourites.", []),
+        ("From English Jane (“female given name”).", []),
+        ("From Hebrew (yiská, “Iscah in Genesis 11:29”).", []),
+    ],
+)
+def test_meanings_are_recognised_in_any_quotes(etymology, meanings):
+    extract = f"== English ==\n=== Etymology ===\n{etymology}\n=== Proper noun ===\nTesta\nA given name."
+
+    assert extract_facts(page(extract)).meanings == meanings
+
+
 def test_a_name_without_a_known_meaning_has_none(recorded):
     pages = gather_facts("Daria", recorded)
 

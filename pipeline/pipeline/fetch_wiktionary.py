@@ -107,7 +107,10 @@ _SOURCE_NAME = re.compile(
     + r")\s+([^\s,.;:()\[\]“”*]+)"
 )
 _SOURCE_DEFINITION = re.compile(r"\b(?:given name|nomen|praenomen|cognomen|gens)\b", re.IGNORECASE)
-_MEANING = re.compile(r"“([^”]+)”")
+# (“victory”), "entire", 'grace, beloved'; but not the apostrophes in "saints' name, its ...'s".
+_MEANING = re.compile(r"""“([^”]+)”|"([^"]+)"|(?<!\w)[‘']([^‘’'“”"]{2,60})[’'](?!\w)""")
+# What else Wiktionary puts in those quotes: “female given name”, “Iscah in Genesis 11:29”.
+_NOT_MEANING = re.compile(r"\b(?:given name|surname|family name|personal name|suffix)\b|\d", re.IGNORECASE)
 
 
 @dataclass
@@ -126,11 +129,11 @@ class NameFacts:
     def meanings(self) -> list[str]:
         """The word meanings given in definitions and etymologies: (“victory”)."""
         return [
-            meaning
+            meaning.strip()
             for fact in self.facts
             if re.match(r"\[[^]]+\] (?:Definition|Etymology):", fact)
-            for meaning in _MEANING.findall(fact)
-            if not re.search(r"\b(?:given name|surname)\b", meaning)
+            for meaning in map("".join, _MEANING.findall(fact))
+            if not _NOT_MEANING.search(meaning)
         ]
 
 

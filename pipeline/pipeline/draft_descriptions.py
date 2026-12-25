@@ -41,6 +41,7 @@ the list, leave it out. Never guess a meaning, date, country or person.
 - The meaning is what parents want to know most. If the facts give the meaning of the name,
   of the name it comes from, or of the parts either is built from, always include it. If
   they give none, do not mention that.
+- A reference to a book, chapter or Bible version is not a meaning, even in quotes.
 - If the facts give more than one origin or meaning, or call one possible or uncertain, say
   so. Never present one of several as the only one.
 - The facts under the name itself come first. Facts under other names only explain where
