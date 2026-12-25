@@ -6,12 +6,16 @@ the same licence, so every page keeps a permanent link to the revision that was 
 One page holds every word with that spelling in every language. Only senses that
 Wiktionary itself labels "given name" are used; surnames, places and ordinary words with
 the same spelling are ignored.
+
+Entries in our five languages often stop at "From Old Norse Sigríðr". The meaning is then in
+the Old Norse entry, so that is read as well.
 """
 
 import json
 import os
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -45,18 +49,24 @@ LANGUAGES = (
 )
 
 _HEADING = re.compile(r"^(={2,6})\s*(.+?)\s*\1$")
-_GIVEN_NAME = re.compile(r"\bgiven name\b", re.IGNORECASE)
+_GIVEN_NAME = re.compile(r"\bgiven names?\b", re.IGNORECASE)
+# "A surname transferred from the given name." defines a surname.
+_SURNAME = re.compile(r"^(?:\([^)]*\)\s*)?(?:an?\s+)?(?:[\w-]+\s+){0,2}surname\b", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"\(This etymology is missing or incomplete\.[^)]*\)")
 # A sentence the editors themselves doubt: "... . (Can this(+) etymology be sourced?)".
 _DOUBTED = re.compile(r"[^.]*\.?\s*\(\s*Can (?:this|we)\b[^?]*\?\s*\)")
 _KEPT_HEADINGS = {"Usage notes", "Related terms", "Alternative forms"}
-# "variant of Niklas", "equivalent to English Nicholas", "From German Niklas."
+_NAME = r"(?!Proto-)[A-ZÅÄÖÆØÉ][\w'’-]+"
+# "variant of Niklas", "equivalent to English Nicholas", "From German Niklas.",
+# "a diminutive of the male given names Zachariah, Zacharias, and Zachary"
 _REFERENCE = re.compile(
-    r"(?:(?:variant|form|spelling|diminutive|feminine|masculine|equivalent)\s+(?:of|to)"
-    r"|\b[Ff]rom|\b[Bb]orrowed from)\s+"
-    r"(?:the\s+)?(?:(?:male|female)\s+)?(?:(?:given\s+)?name\s+)?"
+    r"(?:(?:variants?|forms?|spellings?|diminutives?|feminine|masculine|equivalent|clipping)"
+    r"\s+(?:of|to)|\b[Ff]rom|\b[Bb]orrowed from)\s+"
+    r"(?:the\s+)?(?:(?:male|female)\s+)?(?:(?:given\s+)?names?\s+)?"
     r"(?:(?:English|Swedish|Danish|Norwegian|German|French|Dutch)\s+)?"
-    r"([A-ZÅÄÖÆØÉ][\w'’-]+)(?=\s*(?:[.,;)\[(]|$))"
+    rf"({_NAME}(?:(?:,\s+(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+){_NAME})*)"
+    # "from Old Norse", "form of Mary Ann": the word belongs to a longer expression.
+    r"(?![\w'’-]|\s+[^\W\d_a-z])"
 )
 # "from Irish," names a language, but Irish, Danish and English also have given-name pages.
 _NOT_REFERENCES = set(
@@ -64,13 +74,40 @@ _NOT_REFERENCES = set(
     "Finnish Frankish French Gaelic Galician German Germanic Greek Hawaiian Hebrew Hindi "
     "Hungarian Icelandic Irish Italian Japanese Latin Lithuanian Norman Norse Norwegian "
     "Persian Polish Portuguese Punjabi Romanian Russian Sami Sanskrit Scots Scottish Slavic "
-    "Spanish Swedish Turkish Ukrainian Urdu Welsh Yiddish".split()
+    "Spanish Swedish Turkish Ukrainian Urdu Welsh Yiddish "
+    "Ancient Biblical Koine Late Medieval Middle Old Roman Scandinavian".split()
 )
 # Wording that says where a name comes from, as opposed to "of modern usage".
 _ORIGIN = re.compile(
     r"\b(from|variant of|form of|spelling of|equivalent to|diminutive of|clipping of)\b",
     re.IGNORECASE,
 )
+
+# The name in the language it comes from: "from Old Norse Sigríðr", with the heading its
+# entry has on Wiktionary where that differs.
+_SOURCE_LANGUAGES = {
+    "Koine Greek": "Ancient Greek",
+    "Byzantine Greek": "Ancient Greek",
+    "Late Latin": "Latin",
+    "Medieval Latin": "Latin",
+    "Biblical Hebrew": "Hebrew",
+} | {
+    language: language
+    for language in (
+        "Ancient Greek", "Arabic", "Aramaic", "Dutch", "French", "German", "Hebrew", "Irish",
+        "Italian", "Latin", "Middle Low German", "Old English", "Old French", "Old High German",
+        "Old Irish", "Old Norse", "Old Persian", "Old Swedish", "Persian", "Russian", "Sanskrit",
+        "Scottish Gaelic", "Spanish", "Welsh",
+    )
+}  # fmt: skip
+_SOURCE_NAME = re.compile(
+    # Not the "German" of "Middle High German", which is another language.
+    r"(?<!Old )(?<!Middle )(?<!High )(?<!Low )\b("
+    + "|".join(sorted(_SOURCE_LANGUAGES, key=len, reverse=True))
+    + r")\s+([^\s,.;:()\[\]“”*]+)"
+)
+_SOURCE_DEFINITION = re.compile(r"\b(?:given name|nomen|praenomen|cognomen|gens)\b", re.IGNORECASE)
+_MEANING = re.compile(r"“([^”]+)”")
 
 
 @dataclass
@@ -82,6 +119,19 @@ class NameFacts:
     facts: list[str] = field(default_factory=list)
     has_origin: bool = False
     references: list[str] = field(default_factory=list)
+    # (language, page title) of the names in other languages it is said to come from.
+    sources: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def meanings(self) -> list[str]:
+        """The word meanings given in definitions and etymologies: (“victory”)."""
+        return [
+            meaning
+            for fact in self.facts
+            if re.match(r"\[[^]]+\] (?:Definition|Etymology):", fact)
+            for meaning in _MEANING.findall(fact)
+            if not re.search(r"\b(?:given name|surname)\b", meaning)
+        ]
 
 
 def _session() -> requests.Session:
@@ -180,14 +230,66 @@ def _entries(extract: str) -> list[tuple[str, list[tuple[int, str, list[str]]]]]
     return entries
 
 
+def _is_given_name(definition: str) -> bool:
+    return bool(_GIVEN_NAME.search(definition)) and not _SURNAME.match(definition)
+
+
+def _permanent_link(page: dict) -> str:
+    return (
+        "https://en.wiktionary.org/w/index.php?title="
+        f"{quote(page['title'].replace(' ', '_'))}&oldid={page['revid']}"
+    )
+
+
+def _page_title(word: str) -> str:
+    """The title a word's page has: without the reading aids that Wiktionary only displays.
+
+    Those are vowel points in Hebrew and Arabic, length marks in Latin and Greek, and stress
+    marks in Russian. Accents that belong to the spelling, as in Sigríðr, stay.
+    """
+    word = re.sub("[\u0591-\u05bd\u05bf-\u05c7\u064b-\u0652\u0670]", "", word).replace("\u0671", "\u0627")
+    # In Russian й the breve belongs to the letter.
+    word = re.sub("(?<![\u0400-\u04ff])[\u0304\u0306]", "", unicodedata.normalize("NFD", word))
+    word = re.sub("(?<=[\u0400-\u04ff])\u0301", "", word)
+    return unicodedata.normalize("NFC", word)
+
+
+def _source_names(etymology: str) -> list[tuple[str, str]]:
+    found = []
+    for match in _SOURCE_NAME.finditer(etymology):
+        language, word = match.groups()
+        # A lower-case word is not a name; Hebrew and Arabic have no upper case.
+        if word[0].isalpha() and not word[0].islower() and word not in _NOT_REFERENCES:
+            found.append((_SOURCE_LANGUAGES[language], _page_title(word)))
+    return found
+
+
+def extract_source_facts(page: dict, language: str) -> NameFacts:
+    """What the entry for a name in its original language says about its origin.
+
+    Only the first paragraph: later ones hold alternative theories and notes.
+    """
+    result = NameFacts(title=page["title"], url=_permanent_link(page))
+    for entry_language, sections in _entries(page["extract"]):
+        if entry_language != language or not any(
+            _SOURCE_DEFINITION.search(line) and not _SURNAME.match(line)
+            for _, heading, lines in sections
+            if heading in ("Proper noun", "Name", "Noun")
+            for line in lines
+        ):
+            continue
+        for _, heading, lines in sections:
+            if heading == "Etymology" and lines:
+                line = _DOUBTED.sub("", _PLACEHOLDER.sub("", lines[0])).strip()
+                if line:
+                    result.facts.append(f"[{language}] Etymology: {line}")
+    return result
+
+
 def extract_facts(page: dict) -> NameFacts:
     """Pull the given-name facts out of a page. `facts` is empty if it has none."""
     title = page["title"]
-    url = (
-        "https://en.wiktionary.org/w/index.php?title="
-        f"{quote(title.replace(' ', '_'))}&oldid={page['revid']}"
-    )
-    result = NameFacts(title=title, url=url)
+    result = NameFacts(title=title, url=_permanent_link(page))
 
     for language, sections in _entries(page["extract"]):
         if language not in LANGUAGES:
@@ -197,7 +299,7 @@ def extract_facts(page: dict) -> NameFacts:
             for _, heading, lines in sections
             if heading in ("Proper noun", "Name", "Noun")
             for line in lines
-            if _GIVEN_NAME.search(line)
+            if _is_given_name(line)
         ]
         if not definitions:
             continue
@@ -208,7 +310,7 @@ def extract_facts(page: dict) -> NameFacts:
                 for _, heading, lines in sections
                 if heading == "Proper noun"
                 for line in lines
-                if "surname" in line.lower() and line not in definitions
+                if "surname" in line.lower() and not _GIVEN_NAME.search(line)
             ]
 
         etymology = []
@@ -225,9 +327,10 @@ def extract_facts(page: dict) -> NameFacts:
         result.facts += [f"[{language}] {line}" for line in extras]
 
         for line in definitions + etymology:
-            for reference in _REFERENCE.findall(line):
+            for reference in re.findall(_NAME, " ".join(_REFERENCE.findall(line))):
                 if reference not in {title, *result.references, *_NOT_REFERENCES}:
                     result.references.append(reference)
+            result.sources += [s for s in _source_names(line) if s not in result.sources]
         if etymology or any(
             _GIVEN_NAME.search(line) and _ORIGIN.search(line) for line in definitions
         ):
@@ -240,6 +343,7 @@ def gather_facts(name: str, client: WiktionaryClient, max_pages: int = 4) -> lis
     """Facts for a name, followed by those of the names it is said to derive from.
 
     "Niclas" only says it is a variant of Niklas, so the origin is a link or two away.
+    If none of them gives a meaning, the entry in the original language is read too.
     Returns an empty list unless the name itself has a given-name entry stating an origin.
     """
     page = client.page(name)
@@ -264,4 +368,21 @@ def gather_facts(name: str, client: WiktionaryClient, max_pages: int = 4) -> lis
         if related.facts:
             found.append(related)
             queue += related.references
-    return found
+    return found + _look_up_meaning(found, client)
+
+
+def _look_up_meaning(found: list[NameFacts], client: WiktionaryClient, max_lookups: int = 3) -> list[NameFacts]:
+    """The original name's entry, if it gives a meaning that the facts found so far lack."""
+    sources = list(dict.fromkeys(source for facts in found for source in reversed(facts.sources)))
+    if any(facts.meanings for facts in found):
+        # A biblical name can carry the meaning of a Greek name it was mixed up with (Simon),
+        # so its Hebrew entry is read even then.
+        sources = [source for source in sources if source[0] == "Hebrew"]
+    for language, title in sources[:max_lookups]:
+        page = client.page(title)
+        if page is None:
+            continue
+        original = extract_source_facts(page, language)
+        if original.meanings:
+            return [original]
+    return []

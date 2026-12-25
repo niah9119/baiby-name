@@ -11,6 +11,7 @@ from pipeline.fetch_wiktionary import WiktionaryClient
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wiktionary"
 GOOD = 'Björn is a Swedish name from Old Norse, meaning "bear".'
+NICLAS = 'Niclas is a variant of Niklas, from Greek words meaning "victory" and "people".'
 
 
 @pytest.fixture
@@ -68,7 +69,34 @@ def test_a_draft_that_keeps_inventing_is_skipped(tmp_path, client):
     record = run(tmp_path, client, ["Björn"], llm)["Björn"]
 
     assert record["status"] == "skipped" and "brave wolf" in record["reason"]
-    assert llm.call_count == 2
+    assert llm.call_count == 3
+
+
+def test_a_draft_without_the_known_meaning_is_sent_back(tmp_path, client):
+    without = "Louisa is a latinized form of Louise."
+    corrected = 'Louisa is a latinized form of Louise, from words meaning "loud; famous" and "battle".'
+    llm = mock.Mock(side_effect=[without, corrected])
+
+    record = run(tmp_path, client, ["Louisa"], llm)["Louisa"]
+
+    assert (record["text"], record["has_meaning"]) == (corrected, True)
+    assert '"loud; famous", "battle"' in llm.call_args.args[0][-1]["content"]
+
+
+def test_a_draft_that_keeps_leaving_out_the_meaning_is_skipped(tmp_path, client):
+    record = run(tmp_path, client, ["Louisa"], lambda _: "Louisa is a form of Louise.")["Louisa"]
+
+    assert record["status"] == "skipped" and record["reason"] == "draft leaves out the meaning"
+
+
+def test_a_name_without_a_known_meaning_is_drafted_and_marked(tmp_path, client):
+    text = "Daria is the feminine form of Darius, from Old Persian."
+
+    record = run(tmp_path, client, ["Daria"], lambda _: text)["Daria"]
+    invented = run(tmp_path / "b", client, ["Daria"], lambda _: 'Daria means "rich".')["Daria"]
+
+    assert (record["status"], record["text"], record["has_meaning"]) == ("draft", text, False)
+    assert invented["status"] == "skipped" and "rich" in invented["reason"]
 
 
 def test_the_model_may_decline(tmp_path, client):
@@ -83,12 +111,12 @@ def test_a_rerun_after_an_interruption_keeps_finished_drafts(tmp_path, client):
     with open(tmp_path / "drafts.jsonl", "a", encoding="utf-8") as f:
         f.write('{"name": "Nicl')  # killed mid-write
 
-    llm = mock.Mock(return_value="Niclas is a variant of Niklas.")
+    llm = mock.Mock(return_value=NICLAS)
     records = run(tmp_path, client, ["Björn", "Niclas"], llm)
 
     llm.assert_called_once()
     assert records["Björn"]["text"] == GOOD
-    assert records["Niclas"]["text"] == "Niclas is a variant of Niklas."
+    assert records["Niclas"]["text"] == NICLAS
 
 
 def test_existing_records_are_replaced_only_on_request(tmp_path, client):
