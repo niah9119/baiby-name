@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check name texts</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9e0, #3a3f4a); --muted: light-dark(#5b6472, #a3abb8); --ok: #1d7f45; --bad: #b3392f; }
+  body { font: 17px/1.55 system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+  header, nav, .answers { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+  header { justify-content: space-between; color: var(--muted); font-size: .9rem; }
+  progress { width: 100%; }
+  h1 { margin: 1rem 0 .25rem; }
+  #text { font-size: 1.2rem; margin: .25rem 0 1rem; }
+  h2 { font-size: .95rem; margin: 1.25rem 0 .25rem; }
+  #facts { color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
+  #facts ul { margin: .25rem 0; padding-left: 1.2rem; }
+  textarea { width: 100%; box-sizing: border-box; font: inherit; padding: .5rem; border: 1px solid var(--line); border-radius: 6px; }
+  button { font: inherit; padding: .55rem 1rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+  .answers { margin: .75rem 0 1rem; }
+  .answers button { flex: 1; font-weight: 600; border-width: 2px; }
+  #ok { border-color: var(--ok); } #bad { border-color: var(--bad); }
+  #ok[aria-pressed=true] { background: var(--ok); color: #fff; }
+  #bad[aria-pressed=true] { background: var(--bad); color: #fff; }
+  #message { min-height: 1.5em; } #message.error { color: var(--bad); font-weight: 600; }
+</style>
+</head>
+<body>
+<header><span id="position"></span><span id="counts"></span></header>
+<progress id="progress" aria-label="Texts checked"></progress>
+<main>
+  <h1 id="name"></h1>
+  <p id="text"></p>
+  <nav aria-label="Look it up"><span>Look it up:</span><a id="btn" target="_blank" rel="noreferrer">Behind the Name</a><a id="nordic" target="_blank" rel="noreferrer">Nordic Names</a><a id="wiki" target="_blank" rel="noreferrer">Wiktionary (the source)</a></nav>
+  <h2><label for="note">Note (optional)</label></h2>
+  <textarea id="note" rows="2" placeholder="What is wrong, or where you checked it"></textarea>
+  <div class="answers"><button id="ok">OK (1)</button><button id="bad">Not OK (2)</button></div>
+  <nav aria-label="Move"><button id="back">← Back</button><button id="next">Forward →</button><button id="unchecked">Next unchecked</button><button id="clear">Clear answer</button></nav>
+  <p id="message" role="status"></p>
+  <h2>Facts the text was written from</h2>
+  <div id="facts"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let sample = [], at = 0, busy = false;
+
+function say(text, error = false) { $("message").textContent = text; $("message").className = error ? "error" : ""; }
+
+function show() {
+  const r = sample[at], done = sample.filter(x => x.verdict).length, wrong = sample.filter(x => x.verdict === "wrong").length;
+  $("position").textContent = `${at + 1} of ${sample.length}`;
+  $("counts").textContent = `${done} checked, ${wrong} not OK`;
+  $("progress").max = sample.length; $("progress").value = done;
+  $("name").textContent = r.name; $("text").textContent = r.text; $("note").value = r.note || "";
+  $("ok").setAttribute("aria-pressed", r.verdict === "correct");
+  $("bad").setAttribute("aria-pressed", r.verdict === "wrong");
+  $("btn").href = "https://www.behindthename.com/names/search.php?terms=" + encodeURIComponent(r.name);
+  $("nordic").href = "https://www.nordicnames.de/wiki/" + encodeURIComponent(r.name);
+  $("wiki").href = /^https:/.test(r.source_url) ? r.source_url : "#";
+  $("back").disabled = at === 0; $("next").disabled = at === sample.length - 1;
+  $("facts").replaceChildren(...r.sources.flatMap(s => {
+    const title = document.createElement("strong"), list = document.createElement("ul");
+    title.textContent = s.title;
+    list.append(...s.facts.map(f => Object.assign(document.createElement("li"), { textContent: f })));
+    return [title, list];
+  }));
+}
+
+// Saves the answer on screen. The page only moves on once the file is written.
+async function save(verdict) {
+  const r = sample[at], note = $("note").value.trim() || null;
+  if (verdict === r.verdict && note === r.note) return true;
+  try {
+    const res = await fetch("/answer", { method: "POST", body: JSON.stringify({ name: r.name, verdict, note }) });
+    if (!res.ok) throw new Error(await res.text());
+  } catch (e) { say(`Not saved: ${e.message}. Is the program still running?`, true); return false; }
+  r.verdict = verdict; r.note = note;
+  return true;
+}
+
+async function act(verdict, target) {
+  if (busy) return;
+  busy = true;
+  const r = sample[at], changed = verdict !== r.verdict || ($("note").value.trim() || null) !== r.note;
+  if (await save(verdict)) {
+    const to = target();
+    say(changed ? `Saved ${r.name}.` : "");
+    if (to >= 0 && to < sample.length) at = to;
+    show();
+    if (sample.every(r => r.verdict)) say("All texts are checked. You can close this page.");
+  }
+  busy = false;
+}
+const nextUnchecked = () => { for (let i = 1; i <= sample.length; i++) { const j = (at + i) % sample.length; if (!sample[j].verdict) return j; } return at; };
+const kept = () => sample[at].verdict;
+
+$("ok").onclick = () => act("correct", nextUnchecked);
+$("bad").onclick = () => act("wrong", nextUnchecked);
+$("back").onclick = () => act(kept(), () => at - 1);
+$("next").onclick = () => act(kept(), () => at + 1);
+$("unchecked").onclick = () => act(kept(), nextUnchecked);
+$("clear").onclick = () => act(null, () => at);
+document.addEventListener("keydown", e => {
+  if (e.target.id === "note" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const id = { 1: "ok", 2: "bad", ArrowLeft: "back", ArrowRight: "next" }[e.key];
+  if (id && !$(id).disabled) $(id).click();
+});
+window.addEventListener("beforeunload", e => { if (sample.length && ($("note").value.trim() || null) !== sample[at].note) e.preventDefault(); });
+
+fetch("/sample").then(async r => { if (!r.ok) throw new Error(await r.text()); return r.json(); })
+  .then(s => { sample = s; at = Math.max(0, s.findIndex(r => !r.verdict)); show(); })
+  .catch(e => say(e.message, true));
+</script>
+</body>
+</html>
