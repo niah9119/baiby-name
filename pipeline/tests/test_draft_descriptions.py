@@ -89,6 +89,27 @@ def test_a_draft_that_keeps_leaving_out_the_meaning_is_skipped(tmp_path, client)
     assert record["status"] == "skipped" and record["reason"] == "draft leaves out the meaning"
 
 
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "The facts do say so, but here it is without:\n\nDaria is the feminine form of Darius.",
+        "I can't add that. Daria is the feminine form of Darius.",
+        "Daria is the feminine form of Darius. The facts give no meaning for the name.",
+        "Daria is the feminine form of Darius. No meaning is given for the name.",
+    ],
+)
+def test_a_reply_with_a_comment_by_the_model_is_sent_back(tmp_path, client, comment):
+    text = "Daria is the feminine form of Darius, from Old Persian."
+    llm = mock.Mock(side_effect=[comment, text])
+
+    record = run(tmp_path, client, ["Daria"], llm)["Daria"]
+    kept = run(tmp_path / "b", client, ["Daria"], lambda _: comment)["Daria"]
+
+    assert (record["status"], record["text"]) == ("draft", text)
+    assert (kept["status"], kept["text"]) == ("skipped", None)
+    assert kept["reason"] == "draft contains a comment by the model"
+
+
 def test_a_name_without_a_known_meaning_is_drafted_and_marked(tmp_path, client):
     text = "Daria is the feminine form of Darius, from Old Persian."
 

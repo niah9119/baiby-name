@@ -69,6 +69,8 @@ _SAME = [
     {"england", "english"},
 ]
 _QUOTED = re.compile(r"[\"“]([^\"”]+)[\"”]")
+# The model answering us rather than writing for parents: "The facts give no meaning."
+_COMMENT = re.compile(r"\bfacts\b|\bno meaning is given\b|\bavailable information\b", re.IGNORECASE)
 
 
 class LlmError(RuntimeError):
@@ -138,6 +140,19 @@ def unsupported(text: str, name: str, facts: Iterable[str]) -> list[str]:
     return problems
 
 
+def has_comment(text: str, name: str) -> bool:
+    """Whether the reply holds more than the text itself, such as a remark on the request.
+
+    A text is one paragraph that starts with the name, as the prompt asks. A reply that argues
+    with a correction starts with something else, and often gives the text in a second paragraph.
+    """
+    return (
+        "\n" in text
+        or not _normalise(text).startswith(_normalise(name))
+        or bool(_COMMENT.search(text))
+    )
+
+
 def gives_meaning(text: str, meanings: Iterable[str]) -> bool:
     """Whether the text quotes at least one of the meanings, or part of one."""
     known = [_normalise(m) for m in meanings]
@@ -165,7 +180,13 @@ def draft_text(
         if text.strip(" .").upper() == "SKIP":
             return None, "model found no origin in the facts"
         problems = unsupported(text, name, allowed)
-        if problems:
+        if has_comment(text, name):
+            reason = "draft contains a comment by the model"
+            request = (
+                "Reply with the text for parents only: one paragraph that starts with the name. "
+                "Do not comment on the request, the facts or what they lack."
+            )
+        elif problems:
             reason = "draft not supported by the facts: " + ", ".join(problems)
             request = f"These are not in the facts: {', '.join(problems)}. Write the text again without them."
         elif meanings and not gives_meaning(text, meanings):
