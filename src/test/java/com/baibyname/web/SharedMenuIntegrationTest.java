@@ -113,6 +113,26 @@ class SharedMenuIntegrationTest {
         assertThat(loggedIn).containsOnlyOnce("<nav").containsOnlyOnce("href=\"/account\"");
     }
 
+    /** #185: below 768 px the menu is behind a button, with each link still written once. */
+    @Test
+    void phonesGetAButtonThatOpensTheSameMenu() throws Exception {
+        String html = render(get("/browse"));
+        String nav = html.substring(html.indexOf("<nav"), html.indexOf("</nav>"));
+
+        String button = nav.substring(nav.indexOf("<button"), nav.indexOf("</button>"));
+        assertThat(button)
+                .contains("type=\"button\"", "aria-expanded=\"false\"", "aria-controls=\"site-menu\"", "aria-label=\"Menu\"");
+
+        String menu = nav.substring(nav.indexOf("id=\"site-menu\""));
+        assertThat(menu)
+                .containsOnlyOnce("href=\"/browse\"")
+                .containsOnlyOnce("href=\"/interview\"")
+                .containsOnlyOnce("href=\"/shortlist\"")
+                .containsOnlyOnce("href=\"/login\"")
+                .containsOnlyOnce("id=\"language-switcher\"");
+        assertThat(render(get("/browse").param("lang", "sv"))).contains("aria-label=\"Meny\"");
+    }
+
     /** The shared head used to replace a page's own title and styles. */
     @Test
     void pageKeepsItsOwnTitleAndStyles() throws Exception {
